@@ -24,6 +24,10 @@ build: dir
 	if [ "$$(go env GOOS)" = "windows" ]; then ext=".exe"; fi; \
 	CGO_ENABLED=0 go build -o $(EXE_PATH)/$(APP_NAME)$$ext $(APP_DIR)
 
+.PHONY: install
+install:
+	go install $(APP_DIR)
+
 .PHONY: clean
 clean:
 	@rm -rf $(EXE_PATH)
