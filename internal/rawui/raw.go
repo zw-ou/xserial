@@ -197,12 +197,14 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 	cancelSelection := func() {
 		ymodemMode = false
 		state = inputNormal
+		path.clearCandidates(f.cfg.Local)
 		bar.update("", state)
 		fmt.Fprint(f.cfg.Local, "\x1b[?2004l\r\n")
 		printLocalLine(f.cfg.Local, localColor("File selection canceled", localWarningColor))
 	}
 	defer func() {
 		if state == inputYMODEMUploadPath {
+			path.clearCandidates(f.cfg.Local)
 			fmt.Fprint(f.cfg.Local, "\x1b[?2004l")
 		}
 	}()
@@ -236,8 +238,8 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 			if err != nil {
 				return fmt.Errorf("refresh status bar: %w", err)
 			}
-			if state == inputYMODEMUploadPath && (resized || path.width != bar.width) {
-				path.width = bar.width
+			if state == inputYMODEMUploadPath && (resized || path.width != bar.width || path.height != bar.height) {
+				path.width, path.height = bar.width, bar.height
 				path.render(f.cfg.Local)
 			}
 		case <-escapeTimer.C:
@@ -318,7 +320,10 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						ymodemMode = true
 						path = pathPrompt{line: []rune(lastUploadPath), cursor: len([]rune(lastUploadPath))}
 						if file, ok := f.cfg.Input.(*os.File); ok {
-							path.width, _, _ = term.GetSize(int(file.Fd()))
+							path.width, path.height, _ = term.GetSize(int(file.Fd()))
+						}
+						if bar != nil && bar.width > 0 && bar.height > 0 {
+							path.width, path.height = bar.width, bar.height
 						}
 						state = inputYMODEMUploadPath
 						bar.update("", state)
@@ -424,7 +429,7 @@ func printHelp(w io.Writer) {
 	printLocalLine(w, "  <C-p> <C-p>    send <C-p>")
 	printLocalLine(w, "  Esc            cancel file selection or transfer")
 	printLocalLine(w, "  <C-c>          clear the entire upload path during file selection")
-	printLocalLine(w, "  Tab            complete upload path (press again to list matches)")
+	printLocalLine(w, "  Tab / ↑↓       complete or select upload path")
 }
 
 func formatYMODEMResult(event session.YMODEMFinished) string {

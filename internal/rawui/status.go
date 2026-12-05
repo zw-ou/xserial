@@ -292,7 +292,7 @@ const (
 func (b *StatusBar) tip(now time.Time) (string, string) {
 	switch b.mode {
 	case inputYMODEMUploadPath:
-		return "Tab complete · <C-c> clear · Enter send · Esc cancel", "Tab · <C-c> clear · Enter send · Esc cancel"
+		return "Tab/↑↓ complete · <C-c> clear · Enter send · Esc cancel", "Tab · <C-c> clear · Enter send · Esc cancel"
 	case inputYMODEMTransfer:
 		return "Esc cancel transfer", "Esc cancel"
 	case inputCancellingTransfer:

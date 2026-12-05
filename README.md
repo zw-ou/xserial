@@ -95,7 +95,7 @@ See the [MCP guide](docs/mcp.md) for setup.
 
 ### YMODEM transfers
 
-In the default terminal, press `<C-p> <C-u>` to upload a file or `<C-p> <C-d>` to download into the current directory. In the upload prompt, `Tab` completes file and directory paths; press it again to list ambiguous matches. Use arrow keys, Home/End, and Backspace/Delete to edit, or `<C-u>` to clear the text before the cursor. Relative paths, `~/`, and paths containing spaces (optionally quoted) are supported. Press Enter to start or Esc to cancel.
+In the default terminal, press `<C-p> <C-u>` to upload a file or `<C-p> <C-d>` to download into the current directory. In the upload prompt, matching files and directories appear as you type (with substring fallback when no prefix matches). Press `Tab` to complete the common prefix step by step, or `Tab` / `Shift-Tab` / `Up` / `Down` to select a candidate (`Right` accepts the inline preview). Use `Left`/`Right`, Home/End, Backspace/Delete, `<C-u>` to clear before the cursor, or `<C-c>` to clear the path. Relative paths, `~/`, and paths containing spaces (optionally quoted) are supported. Press Enter to start (or open a selected directory) or Esc to cancel.
 
 ### More commands
 
