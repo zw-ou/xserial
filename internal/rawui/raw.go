@@ -339,7 +339,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						} else {
 							state = inputYMODEMTransfer
 							bar.update("", state)
-							printLocalLine(f.cfg.Local, localColor("Waiting for sender (Esc to cancel)", localInfoColor))
+							printLocalLine(f.cfg.Local, localColor("Waiting for sender (Esc to cancel)", localMutedColor))
 						}
 					case actionQuit:
 						printLocalLine(f.cfg.Local, "")
@@ -400,7 +400,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						fmt.Fprint(f.cfg.Local, "\x1b[?2004l")
 						state = inputYMODEMTransfer
 						bar.update("", state)
-						printLocalLine(f.cfg.Local, localColor("Waiting for receiver (Esc to cancel)", localInfoColor))
+						printLocalLine(f.cfg.Local, localColor("Waiting for receiver (Esc to cancel)", localMutedColor))
 					}
 				}
 			case inputYMODEMTransfer:

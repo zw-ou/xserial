@@ -81,3 +81,31 @@ func TestTransferProgressFailureReplacesFullBar(t *testing.T) {
 		t.Fatalf("finish output: %q, open: %v", got, p.open)
 	}
 }
+
+func TestTransferProgressCursorRestore(t *testing.T) {
+	var out bytes.Buffer
+	p := transferProgress{open: true, cursorHidden: true}
+	p.finish(&out, session.YMODEMFinished{Direction: "upload", Path: "fw.bin", Bytes: 1024})
+	if !strings.Contains(out.String(), "\x1b[?25h") || p.cursorHidden {
+		t.Fatalf("finish did not restore cursor: out=%q hidden=%v", out.String(), p.cursorHidden)
+	}
+
+	out.Reset()
+	p.finish(&out, session.YMODEMFinished{Direction: "upload", Path: "fw.bin", Bytes: 1024})
+	if strings.Contains(out.String(), "\x1b[?25h") {
+		t.Fatalf("finish emitted extra cursor restore: %q", out.String())
+	}
+
+	out.Reset()
+	p = transferProgress{open: true, cursorHidden: true}
+	p.endLine(&out)
+	if !strings.Contains(out.String(), "\x1b[?25h") || p.cursorHidden || p.open {
+		t.Fatalf("endLine did not restore cursor: out=%q hidden=%v open=%v", out.String(), p.cursorHidden, p.open)
+	}
+
+	out.Reset()
+	p.endLine(&out)
+	if strings.Contains(out.String(), "\x1b[?25h") {
+		t.Fatalf("endLine emitted extra cursor restore: %q", out.String())
+	}
+}

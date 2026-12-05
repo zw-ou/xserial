@@ -17,9 +17,10 @@ import (
 )
 
 type transferProgress struct {
-	started  time.Time
-	lastDraw time.Time
-	open     bool
+	started      time.Time
+	lastDraw     time.Time
+	open         bool
+	cursorHidden bool
 }
 
 func (p *transferProgress) render(w io.Writer, event session.YMODEMProgress) {
@@ -35,7 +36,12 @@ func (p *transferProgress) render(w io.Writer, event session.YMODEMProgress) {
 	if columns, _, err := term.GetSize(int(os.Stderr.Fd())); err == nil && columns > 0 {
 		width = columns
 	}
-	fmt.Fprintf(w, "\r\x1b[2K%s", p.view(event, now, width-1, localColorsEnabled()))
+	prefix := ""
+	if !p.cursorHidden && localTerminalEnabled() {
+		prefix = "\x1b[?25l"
+		p.cursorHidden = true
+	}
+	fmt.Fprintf(w, "%s\r\x1b[2K%s", prefix, p.view(event, now, width-1, localColorsEnabled()))
 	p.open = true
 }
 
@@ -140,13 +146,13 @@ func (p *transferProgress) view(event session.YMODEMProgress, now time.Time, wid
 	if event.Total > 0 {
 		percent := min(1, max(0, float64(event.Written)/float64(event.Total)))
 		if barWidth := min(progressBarMax, width-fixedWidth()); barWidth >= progressBarMin {
-			fill := "#60A5FA"
+			fill := localInfoColor
 			if percent >= 1 {
 				fill = localSuccessColor
 			}
 			line += "  " + progressBar(percent, barWidth, color, fill)
 		}
-		line += fmt.Sprintf(" %3.0f%%", percent*100)
+		line += " " + style(fmt.Sprintf("%3.0f%%", percent*100), "#E5E7EB")
 	}
 	parts := make([]string, 0, len(details))
 	for _, d := range details {
@@ -230,12 +236,20 @@ func (p *transferProgress) finish(w io.Writer, event session.YMODEMFinished) {
 		}
 	}
 	printLocalLine(w, localColor(result, color))
+	if p.cursorHidden {
+		fmt.Fprint(w, "\x1b[?25h")
+		p.cursorHidden = false
+	}
 }
 
 func (p *transferProgress) endLine(w io.Writer) {
 	if p.open {
 		fmt.Fprint(w, "\r\n")
 		p.open = false
+	}
+	if p.cursorHidden {
+		fmt.Fprint(w, "\x1b[?25h")
+		p.cursorHidden = false
 	}
 }
 
