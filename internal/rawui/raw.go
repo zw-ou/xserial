@@ -318,7 +318,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						printHelp(f.cfg.Local)
 					case actionYMODEMUpload:
 						ymodemMode = true
-						path = pathPrompt{line: []rune(lastUploadPath), cursor: len([]rune(lastUploadPath))}
+						path = pathPrompt{line: []rune(lastUploadPath), cursor: len([]rune(lastUploadPath)), allSelected: lastUploadPath != ""}
 						if file, ok := f.cfg.Input.(*os.File); ok {
 							path.width, path.height, _ = term.GetSize(int(file.Fd()))
 						}

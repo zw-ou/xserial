@@ -30,19 +30,20 @@ type pathCompletion struct {
 
 // pathPrompt owns only local file selection; no input here reaches the device.
 type pathPrompt struct {
-	line       []rune
-	cursor     int
-	pending    []byte
-	paste      bool
-	width      int
-	height     int
-	comp       pathCompletion
-	menuActive bool
-	selected   int
-	menuSuffix []rune
-	showMenu   bool
-	statusNote string
-	drawnLines int
+	line        []rune
+	cursor      int
+	allSelected bool // pre-filled path is selected; first edit replaces the whole line
+	pending     []byte
+	paste       bool
+	width       int
+	height      int
+	comp        pathCompletion
+	menuActive  bool
+	selected    int
+	menuSuffix  []rune
+	showMenu    bool
+	statusNote  string
+	drawnLines  int
 }
 
 func (p *pathPrompt) effectiveWidth() int {
@@ -67,10 +68,18 @@ func (p *pathPrompt) render(w io.Writer) {
 	visible := ansi.Truncate(string(p.line[start:]), room, "")
 
 	var buf strings.Builder
-	fmt.Fprintf(&buf, "\r\x1b[2K%s%s", localColor(label, localInfoColor), visible)
-
 	color := localColorsEnabled()
-	if color {
+	if p.allSelected && color && len(p.line) > 0 {
+		highlighted := lipgloss.NewStyle().
+			Foreground(lipgloss.Color("#F8FAFC")).
+			Background(lipgloss.Color("#334155")).
+			Render(visible)
+		fmt.Fprintf(&buf, "\r\x1b[2K%s%s", localColor(label, localInfoColor), highlighted)
+	} else {
+		fmt.Fprintf(&buf, "\r\x1b[2K%s%s", localColor(label, localInfoColor), visible)
+	}
+
+	if color && !p.allSelected {
 		if ghost := p.ghostSuffix(); ghost != "" {
 			if avail := room - ansi.StringWidth(visible); avail > 0 {
 				if ghostVisible := ansi.Truncate(ghost, avail, ""); ghostVisible != "" {
@@ -359,29 +368,48 @@ func (p *pathPrompt) feed(b byte, w io.Writer) (submit, cancel bool) {
 		case "\x1b[200~":
 			p.paste = true
 		case "\x1b[D", "\x1bOD":
-			p.cursor = max(0, p.cursor-1)
-			p.refreshAfterCursorMove()
+			if p.allSelected {
+				p.allSelected = false
+				p.cursor = 0
+				p.refreshAfterCursorMove()
+			} else {
+				p.cursor = max(0, p.cursor-1)
+				p.refreshAfterCursorMove()
+			}
 		case "\x1b[C", "\x1bOC":
-			if p.cursor < len(p.line) {
+			if p.allSelected {
+				p.allSelected = false
+				p.cursor = len(p.line)
+				p.refreshAfterCursorMove()
+			} else if p.cursor < len(p.line) {
 				p.cursor = min(len(p.line), p.cursor+1)
 				p.refreshAfterCursorMove()
 			} else if !p.menuActive && p.ghostSuffix() != "" {
 				p.acceptCommonPrefix()
 			}
 		case "\x1b[A", "\x1bOA":
+			p.allSelected = false
 			p.stepMenu(-1, true)
 		case "\x1b[B", "\x1bOB":
+			p.allSelected = false
 			p.stepMenu(1, true)
 		case "\x1b[Z":
+			p.allSelected = false
 			p.stepMenu(-1, false)
 		case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~":
+			p.allSelected = false
 			p.cursor = 0
 			p.refreshAfterCursorMove()
 		case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~":
+			p.allSelected = false
 			p.cursor = len(p.line)
 			p.refreshAfterCursorMove()
 		case "\x1b[3~":
-			if p.cursor < len(p.line) {
+			if p.allSelected {
+				p.line = nil
+				p.cursor = 0
+				p.allSelected = false
+			} else if p.cursor < len(p.line) {
 				p.line = append(p.line[:p.cursor], p.line[p.cursor+1:]...)
 			}
 			p.refreshAfterEdit()
@@ -402,44 +430,58 @@ func (p *pathPrompt) feed(b byte, w io.Writer) (submit, cancel bool) {
 			strings.HasSuffix(p.comp.matches[p.selected], string(os.PathSeparator)) {
 			p.menuActive = false
 			p.menuSuffix = nil
+			p.allSelected = false
 			p.refreshSuggestions()
 			p.showMenu = len(p.comp.matches) > 0
 			p.render(w)
 			return false, false
 		}
+		p.allSelected = false
 		p.clearCandidates(w)
 		return true, false
 	case 0x03:
 		p.line = nil
 		p.cursor = 0
+		p.allSelected = false
 		p.pending = nil // Ctrl-C clears the entire path without leaving the prompt.
 		p.refreshAfterEdit()
 	case '\t':
+		p.allSelected = false
 		p.handleTab()
 	case 0x7f, '\b':
-		if p.cursor > 0 {
+		if p.allSelected {
+			p.line = nil
+			p.cursor = 0
+			p.allSelected = false
+		} else if p.cursor > 0 {
 			p.line = append(p.line[:p.cursor-1], p.line[p.cursor:]...)
 			p.cursor--
 		}
 		p.refreshAfterEdit()
 	case 0x01:
+		p.allSelected = false
 		p.cursor = 0 // Ctrl-A
 		p.refreshAfterCursorMove()
 	case 0x05:
+		p.allSelected = false
 		p.cursor = len(p.line) // Ctrl-E
 		p.refreshAfterCursorMove()
 	case 0x02:
+		p.allSelected = false
 		p.cursor = max(0, p.cursor-1) // Ctrl-B
 		p.refreshAfterCursorMove()
 	case 0x06:
+		p.allSelected = false
 		p.cursor = min(len(p.line), p.cursor+1) // Ctrl-F
 		p.refreshAfterCursorMove()
 	case 0x15:
 		p.line = p.line[p.cursor:]
-		p.cursor = 0 // Ctrl-U
+		p.cursor = 0
+		p.allSelected = false // Ctrl-U
 		p.refreshAfterEdit()
 	case 0x0b:
-		p.line = p.line[:p.cursor] // Ctrl-K
+		p.line = p.line[:p.cursor]
+		p.allSelected = false // Ctrl-K
 		p.refreshAfterEdit()
 	default:
 		if b < 0x20 {
@@ -452,8 +494,14 @@ func (p *pathPrompt) feed(b byte, w io.Writer) (submit, cancel bool) {
 		r, _ := utf8.DecodeRune(p.pending)
 		p.pending = nil
 		if unicode.IsPrint(r) {
-			p.line = append(p.line[:p.cursor], append([]rune{r}, p.line[p.cursor:]...)...)
-			p.cursor++
+			if p.allSelected {
+				p.line = []rune{r}
+				p.cursor = 1
+				p.allSelected = false
+			} else {
+				p.line = append(p.line[:p.cursor], append([]rune{r}, p.line[p.cursor:]...)...)
+				p.cursor++
+			}
 			if !p.paste {
 				p.refreshAfterEdit()
 			}
