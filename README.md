@@ -39,7 +39,7 @@ https://github.com/user-attachments/assets/0abb2e41-440a-4888-a991-1f1b4079d223
 
 ## Features
 
-- 🤖 **AI via MCP** — Read device output and send exact bytes over stdio.
+- 🤖 **AI via MCP** — Read/search device output, send exact bytes, and upload files via YMODEM over stdio.
 - 🖥️ **Serial terminal** — RawUI, full-screen TUI, Hexdump, reconnection, logs, and YMODEM.
 - 🔬 **Binary debugging** — Hex editing, field inspection, checksums, framing, and command favorites.
 - 📝 **Offline analysis** — Record, replay, search, mark, and export traffic.
@@ -87,9 +87,11 @@ See [migration steps](docs/mcp.md#upgrade-an-existing-mcp-configuration).
 
 | Tool | Purpose |
 | --- | --- |
-| `serial_status` | Find connected sessions |
-| `serial_read` | Read output with continuation cursors |
+| `serial_status` | Find connected sessions and transfer status |
+| `serial_read` | Read output with continuation cursors, `until` wait, and line filters |
 | `serial_send` | Send text, Hex, or base64 bytes |
+| `serial_search` | Search the retained 1 MiB RX buffer and locate match cursors |
+| `serial_ymodem` | Manage YMODEM file uploads (`upload`, `wait`, `cancel`) |
 
 See the [MCP guide](docs/mcp.md) for setup.
 

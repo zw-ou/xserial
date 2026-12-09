@@ -87,6 +87,18 @@ func (c sessionCaller) Call(ctx context.Context, op string, input, output any) e
 			return decodeErr
 		}
 		result, err = c.session.Send(ctx, in)
+	case "search":
+		in, decodeErr := decode[debugsession.SearchInput](raw)
+		if decodeErr != nil {
+			return decodeErr
+		}
+		result, err = c.session.Search(ctx, in)
+	case "ymodem":
+		in, decodeErr := decode[debugsession.YMODEMInput](raw)
+		if decodeErr != nil {
+			return decodeErr
+		}
+		result, err = c.session.YMODEM(ctx, in)
 	default:
 		return &debugsession.Fault{Code: "invalid_argument", Message: "unsupported terminal operation"}
 	}

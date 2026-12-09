@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,15 @@ import (
 // Sender validates generation at the serial writer boundary. checkpoint is
 // called there before writing, and never after Sender returns.
 type Sender func(ctx context.Context, generation uint64, data []byte, checkpoint func()) error
+
+// TransferController bridges YMODEM transfer orchestration to the active
+// serial session without creating a competing device receive path.
+type TransferController interface {
+	StartYMODEMUpload(ctx context.Context, generation uint64, path string, preCursor func() string) (string, error)
+	WaitYMODEM(ctx context.Context, generation uint64, transferID string, wait time.Duration) (TransferStatus, error)
+	CancelYMODEM(ctx context.Context, generation uint64, transferID string) (TransferStatus, error)
+	TransferStatus(generation uint64) *TransferStatus
+}
 
 // Session observes a terminal-owned connection. It owns only bounded history;
 // no IPC reader or daemon is involved in the device's receive path.
@@ -25,12 +35,18 @@ type Session struct {
 	totalTX    uint64
 	totalRX    uint64
 	sender     Sender
+	transfer   TransferController
 }
 
 func New(cfg Connection) *Session { return &Session{cfg: cfg} }
 
 func (s *Session) SetSender(sender Sender)  { s.mu.Lock(); s.sender = sender; s.mu.Unlock() }
 func (s *Session) SetConfig(cfg Connection) { s.mu.Lock(); s.cfg = cfg; s.mu.Unlock() }
+func (s *Session) SetTransferController(c TransferController) {
+	s.mu.Lock()
+	s.transfer = c
+	s.mu.Unlock()
+}
 
 // ConnectionChanged runs synchronously with connection replacement. Finishing
 // old history wakes readers holding it even after a new identity exists.
@@ -75,18 +91,54 @@ func (s *Session) Traffic() (tx, rx uint64) {
 	return s.totalTX, s.totalRX
 }
 
-func (s *Session) Status() Status {
+// CursorBack returns a cursor positioned `back` bytes before the current head
+// of the given generation, clamped to the oldest buffered byte, or "" if stale.
+func (s *Session) CursorBack(generation uint64, back uint64) string {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.history == nil {
-		return Status{State: "detached"}
-	}
 	h := s.history
+	gen := s.generation
+	s.mu.Unlock()
+	if h == nil || gen != generation {
+		return ""
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	var target uint64
+	if h.end > back {
+		target = h.end - back
+	}
+	if oldest := h.oldestOffset(); target < oldest {
+		target = oldest
+	}
+	return h.cursor(target)
+}
+
+func (s *Session) Status() Status {
+	s.mu.Lock()
+	h := s.history
+	gen := s.generation
+	txBytes := s.txBytes
+	ctrl := s.transfer
+	s.mu.Unlock()
+	if h == nil {
+		return Status{State: "detached"}
+	}
+	h.mu.Lock()
 	cfg := h.connection
-	return Status{SessionID: h.id, State: h.state, Connection: &cfg,
-		RXBytes: h.end, TXBytes: s.txBytes, Cursor: h.cursor(h.end), Error: h.err}
+	status := Status{
+		SessionID:  h.id,
+		State:      h.state,
+		Connection: &cfg,
+		RXBytes:    h.end,
+		TXBytes:    txBytes,
+		Cursor:     h.cursor(h.end),
+		Error:      h.err,
+	}
+	h.mu.Unlock()
+	if status.State == "connected" && ctrl != nil {
+		status.Transfer = ctrl.TransferStatus(gen)
+	}
+	return status
 }
 
 func (s *Session) lookup(id string) (*history, uint64, Sender, error) {
@@ -96,6 +148,15 @@ func (s *Session) lookup(id string) (*history, uint64, Sender, error) {
 		return nil, 0, nil, fault("detached", "serial session is detached; use serial_status to obtain a current session ID")
 	}
 	return s.history, s.generation, s.sender, nil
+}
+
+func (s *Session) lookupTransfer(id string) (*history, uint64, TransferController, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.history == nil || id == "" || s.history.id != id {
+		return nil, 0, nil, fault("detached", "serial session is detached; use serial_status to obtain a current session ID")
+	}
+	return s.history, s.generation, s.transfer, nil
 }
 
 func DecodeSend(in SendInput) ([]byte, time.Duration, error) {
@@ -163,4 +224,97 @@ func (s *Session) Read(ctx context.Context, in ReadInput) (ReadResult, error) {
 		return ReadResult{}, err
 	}
 	return h.read(ctx, in)
+}
+
+func (s *Session) Search(ctx context.Context, in SearchInput) (SearchResult, error) {
+	cfg, err := parseSearchConfig(in)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	h, _, _, err := s.lookup(in.SessionID)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	return h.search(ctx, in, cfg)
+}
+
+func parseYMODEMWait(waitMS *int) (time.Duration, error) {
+	w := 30000
+	if waitMS != nil {
+		w = *waitMS
+	}
+	if w < 0 || w > 60000 {
+		return 0, invalid("wait_ms must be 0 through 60000")
+	}
+	return time.Duration(w) * time.Millisecond, nil
+}
+
+func (s *Session) YMODEM(ctx context.Context, in YMODEMInput) (YMODEMResult, error) {
+	var waitDur time.Duration
+	var err error
+	switch in.Action {
+	case "upload":
+		if strings.TrimSpace(in.Path) == "" {
+			return YMODEMResult{}, invalid("path is required for upload")
+		}
+		if in.TransferID != "" {
+			return YMODEMResult{}, invalid("transfer_id is not allowed for upload")
+		}
+		waitDur, err = parseYMODEMWait(in.WaitMS)
+		if err != nil {
+			return YMODEMResult{}, err
+		}
+	case "wait":
+		if in.Path != "" {
+			return YMODEMResult{}, invalid("path is only allowed for upload")
+		}
+		if in.TransferID != "" && strings.TrimSpace(in.TransferID) == "" {
+			return YMODEMResult{}, invalid("transfer_id must not be blank")
+		}
+		waitDur, err = parseYMODEMWait(in.WaitMS)
+		if err != nil {
+			return YMODEMResult{}, err
+		}
+	case "cancel":
+		if in.Path != "" {
+			return YMODEMResult{}, invalid("path is only allowed for upload")
+		}
+		if in.WaitMS != nil {
+			return YMODEMResult{}, invalid("wait_ms is not allowed for cancel")
+		}
+		if in.TransferID != "" && strings.TrimSpace(in.TransferID) == "" {
+			return YMODEMResult{}, invalid("transfer_id must not be blank")
+		}
+	default:
+		return YMODEMResult{}, invalid("action must be upload, wait or cancel")
+	}
+
+	if err := ctx.Err(); err != nil {
+		return YMODEMResult{SessionID: in.SessionID}, err
+	}
+
+	h, gen, ctrl, err := s.lookupTransfer(in.SessionID)
+	if err != nil {
+		return YMODEMResult{}, err
+	}
+	if ctrl == nil {
+		return YMODEMResult{SessionID: in.SessionID}, fault("detached", "YMODEM controller is not configured")
+	}
+
+	switch in.Action {
+	case "upload":
+		transferID, err := ctrl.StartYMODEMUpload(ctx, gen, in.Path, h.head)
+		if err != nil {
+			return YMODEMResult{SessionID: in.SessionID}, err
+		}
+		st, err := ctrl.WaitYMODEM(ctx, gen, transferID, waitDur)
+		return YMODEMResult{SessionID: in.SessionID, TransferStatus: st}, err
+	case "wait":
+		st, err := ctrl.WaitYMODEM(ctx, gen, in.TransferID, waitDur)
+		return YMODEMResult{SessionID: in.SessionID, TransferStatus: st}, err
+	case "cancel":
+		st, err := ctrl.CancelYMODEM(ctx, gen, in.TransferID)
+		return YMODEMResult{SessionID: in.SessionID, TransferStatus: st}, err
+	}
+	return YMODEMResult{}, nil
 }

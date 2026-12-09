@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestTerminalHistoryAndIndependentObservers(t *testing.T) {
@@ -104,5 +105,183 @@ func TestTrafficTotalsSurviveReconnect(t *testing.T) {
 	}
 	if tx, rx := New(Connection{}).Traffic(); tx != 0 || rx != 0 {
 		t.Fatal("traffic leaked between runs")
+	}
+}
+
+func TestCursorBack(t *testing.T) {
+	s := New(Connection{Port: "test"})
+	if got := s.CursorBack(1, 10); got != "" {
+		t.Fatalf("detached CursorBack = %q", got)
+	}
+	s.ConnectionChanged(1, true)
+	sid := s.Status().SessionID
+	s.Received(1, []byte("0123456789"))
+
+	if got := s.CursorBack(1, 0); got != sid+":10" {
+		t.Fatalf("back 0 = %q", got)
+	}
+	if got := s.CursorBack(1, 4); got != sid+":6" {
+		t.Fatalf("back 4 = %q", got)
+	}
+	if got := s.CursorBack(1, 50); got != sid+":0" {
+		t.Fatalf("back > end = %q", got)
+	}
+	if got := s.CursorBack(2, 4); got != "" {
+		t.Fatalf("stale generation = %q", got)
+	}
+
+	// Clamps to oldest offset when exceeding ring buffer capacity.
+	s.Received(1, make([]byte, HistoryBytes+100))
+	if got := s.CursorBack(1, HistoryBytes+50); got != sid+":110" {
+		t.Fatalf("wrapped back = %q, want %s:110", got, sid)
+	}
+}
+
+type fakeTransferController struct {
+	startFn  func(ctx context.Context, generation uint64, path string, preCursor func() string) (string, error)
+	waitFn   func(ctx context.Context, generation uint64, transferID string, wait time.Duration) (TransferStatus, error)
+	cancelFn func(ctx context.Context, generation uint64, transferID string) (TransferStatus, error)
+	statusFn func(generation uint64) *TransferStatus
+}
+
+func (f *fakeTransferController) StartYMODEMUpload(ctx context.Context, generation uint64, path string, preCursor func() string) (string, error) {
+	return f.startFn(ctx, generation, path, preCursor)
+}
+
+func (f *fakeTransferController) WaitYMODEM(ctx context.Context, generation uint64, transferID string, wait time.Duration) (TransferStatus, error) {
+	return f.waitFn(ctx, generation, transferID, wait)
+}
+
+func (f *fakeTransferController) CancelYMODEM(ctx context.Context, generation uint64, transferID string) (TransferStatus, error) {
+	return f.cancelFn(ctx, generation, transferID)
+}
+
+func (f *fakeTransferController) TransferStatus(generation uint64) *TransferStatus {
+	if f.statusFn == nil {
+		return nil
+	}
+	return f.statusFn(generation)
+}
+
+func TestSessionYMODEMLifecycleAndStatusTransfer(t *testing.T) {
+	s := New(Connection{Port: "test"})
+	s.ConnectionChanged(7, true)
+	s.Received(7, []byte("boot> "))
+	sid := s.Status().SessionID
+
+	var seenGen uint64
+	var seenPath string
+	var seenPre string
+	var seenWait time.Duration
+	ctrl := &fakeTransferController{
+		startFn: func(_ context.Context, gen uint64, path string, preCursor func() string) (string, error) {
+			seenGen = gen
+			seenPath = path
+			seenPre = preCursor()
+			return "tx-42", nil
+		},
+		waitFn: func(_ context.Context, gen uint64, id string, wait time.Duration) (TransferStatus, error) {
+			seenWait = wait
+			return TransferStatus{
+				TransferID:   id,
+				Direction:    "upload",
+				State:        "succeeded",
+				Path:         seenPath,
+				WrittenBytes: 1024,
+				TotalBytes:   1024,
+				Percent:      100,
+				CRC32:        "deadbeef",
+				PreCursor:    seenPre,
+				PostCursor:   sid + ":12",
+			}, nil
+		},
+		cancelFn: func(_ context.Context, gen uint64, id string) (TransferStatus, error) {
+			if gen != 7 {
+				t.Fatalf("cancel gen = %d", gen)
+			}
+			return TransferStatus{TransferID: id, Direction: "upload", State: "canceled"}, nil
+		},
+		statusFn: func(gen uint64) *TransferStatus {
+			if gen != 7 {
+				return nil
+			}
+			return &TransferStatus{TransferID: "tx-42", Direction: "upload", State: "running", Phase: "transferring", Percent: 50}
+		},
+	}
+	s.SetTransferController(ctrl)
+
+	st := s.Status()
+	if st.Transfer == nil || st.Transfer.TransferID != "tx-42" || st.Transfer.Phase != "transferring" {
+		t.Fatalf("status transfer = %+v", st.Transfer)
+	}
+
+	// Upload with default wait_ms (30000ms).
+	up, err := s.YMODEM(context.Background(), YMODEMInput{SessionID: sid, Action: "upload", Path: "/tmp/fw.bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seenGen != 7 || seenPath != "/tmp/fw.bin" || seenPre != sid+":6" || seenWait != 30*time.Second {
+		t.Fatalf("start/wait args = gen:%d path:%q pre:%q wait:%v", seenGen, seenPath, seenPre, seenWait)
+	}
+	if up.SessionID != sid || up.TransferID != "tx-42" || up.State != "succeeded" || up.CRC32 != "deadbeef" {
+		t.Fatalf("upload result = %+v", up)
+	}
+
+	// Wait with custom wait_ms.
+	waitRes, err := s.YMODEM(context.Background(), YMODEMInput{SessionID: sid, Action: "wait", TransferID: "tx-42", WaitMS: ptr(250)})
+	if err != nil || seenWait != 250*time.Millisecond || waitRes.TransferID != "tx-42" {
+		t.Fatalf("wait result = %+v, %v, wait=%v", waitRes, err, seenWait)
+	}
+
+	// Cancel.
+	cancelRes, err := s.YMODEM(context.Background(), YMODEMInput{SessionID: sid, Action: "cancel", TransferID: "tx-42"})
+	if err != nil || cancelRes.State != "canceled" || cancelRes.TransferID != "tx-42" {
+		t.Fatalf("cancel result = %+v, %v", cancelRes, err)
+	}
+
+	// Detached status does not query TransferStatus.
+	s.ConnectionChanged(7, false)
+	if det := s.Status(); det.State != "detached" || det.Transfer != nil {
+		t.Fatalf("detached status = %+v", det)
+	}
+}
+
+func TestSessionYMODEMValidationAndErrors(t *testing.T) {
+	s := New(Connection{Port: "test"})
+	s.ConnectionChanged(1, true)
+	sid := s.Status().SessionID
+
+	for _, in := range []YMODEMInput{
+		{SessionID: sid, Action: ""},
+		{SessionID: sid, Action: "download", Path: "/tmp/a"},
+		{SessionID: sid, Action: "upload"},
+		{SessionID: sid, Action: "upload", Path: "   "},
+		{SessionID: sid, Action: "upload", Path: "/tmp/a", TransferID: "tx-1"},
+		{SessionID: sid, Action: "upload", Path: "/tmp/a", WaitMS: ptr(-1)},
+		{SessionID: sid, Action: "upload", Path: "/tmp/a", WaitMS: ptr(60001)},
+		{SessionID: sid, Action: "wait", Path: "/tmp/a"},
+		{SessionID: sid, Action: "wait", TransferID: "   "},
+		{SessionID: sid, Action: "wait", WaitMS: ptr(60001)},
+		{SessionID: sid, Action: "cancel", Path: "/tmp/a"},
+		{SessionID: sid, Action: "cancel", WaitMS: ptr(100)},
+		{SessionID: sid, Action: "cancel", TransferID: "   "},
+	} {
+		_, err := s.YMODEM(context.Background(), in)
+		assertFaultCode(t, err, "invalid_argument")
+	}
+
+	// Missing controller returns detached fault.
+	_, err := s.YMODEM(context.Background(), YMODEMInput{SessionID: sid, Action: "wait"})
+	assertFaultCode(t, err, "detached")
+
+	// Stale/unknown session returns detached fault.
+	_, err = s.YMODEM(context.Background(), YMODEMInput{SessionID: "wrong", Action: "cancel"})
+	assertFaultCode(t, err, "detached")
+
+	// Canceled context returns context.Canceled.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.YMODEM(ctx, YMODEMInput{SessionID: sid, Action: "wait"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled err = %v", err)
 	}
 }

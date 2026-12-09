@@ -158,3 +158,30 @@ func TestReceiveYMODEMRejectsUnsafeFilename(t *testing.T) {
 		t.Fatal("parseYMODEMHeader() error = nil")
 	}
 }
+
+func TestValidateYMODEMSendFile(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := ValidateYMODEMSendFile(dir); err == nil {
+		t.Fatal("expected error for directory")
+	}
+	if _, err := ValidateYMODEMSendFile(filepath.Join(dir, "missing.bin")); err == nil {
+		t.Fatal("expected error for missing file")
+	}
+
+	longName := filepath.Join(dir, string(bytes.Repeat([]byte{'a'}, 125))+".bin")
+	if err := os.WriteFile(longName, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateYMODEMSendFile(longName); err == nil {
+		t.Fatal("expected error for oversized YMODEM header metadata")
+	}
+
+	valid := filepath.Join(dir, "ok.bin")
+	if err := os.WriteFile(valid, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	size, err := ValidateYMODEMSendFile(valid)
+	if err != nil || size != 5 {
+		t.Fatalf("ValidateYMODEMSendFile() = (%d, %v), want (5, nil)", size, err)
+	}
+}

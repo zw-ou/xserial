@@ -55,13 +55,27 @@ type YMODEMRetryFunc func(YMODEMRetry)
 
 type ProgressFunc func(written, total int64)
 
-func SendYMODEMFile(ctx context.Context, path string, conn io.ReadWriter, progress ProgressFunc, retry YMODEMRetryFunc) (stats YMODEMStats, err error) {
+// ValidateYMODEMSendFile verifies that path is a regular file whose YMODEM
+// header metadata fits in a 128-byte block, returning its size in bytes.
+func ValidateYMODEMSendFile(path string) (int64, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return stats, err
+		return 0, err
 	}
 	if !info.Mode().IsRegular() {
-		return stats, fmt.Errorf("%s is not a regular file", path)
+		return 0, fmt.Errorf("%s is not a regular file", path)
+	}
+	metadata := filepath.Base(path) + "\x00" + strconv.FormatInt(info.Size(), 10) + "\x00"
+	if len(metadata) > ymodemShortBlock {
+		return 0, errors.New("YMODEM filename is too long")
+	}
+	return info.Size(), nil
+}
+
+func SendYMODEMFile(ctx context.Context, path string, conn io.ReadWriter, progress ProgressFunc, retry YMODEMRetryFunc) (stats YMODEMStats, err error) {
+	size, err := ValidateYMODEMSendFile(path)
+	if err != nil {
+		return stats, err
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -73,10 +87,7 @@ func SendYMODEMFile(ctx context.Context, path string, conn io.ReadWriter, progre
 		return stats, fmt.Errorf("wait for receiver: %w", err)
 	}
 	header := make([]byte, ymodemShortBlock)
-	metadata := filepath.Base(path) + "\x00" + strconv.FormatInt(info.Size(), 10) + "\x00"
-	if len(metadata) > len(header) {
-		return stats, errors.New("YMODEM filename is too long")
-	}
+	metadata := filepath.Base(path) + "\x00" + strconv.FormatInt(size, 10) + "\x00"
 	copy(header, metadata)
 	if err := sendYMODEMPacket(ctx, conn, 0, header, &stats, retry); err != nil {
 		return stats, fmt.Errorf("send YMODEM header: %w", err)
@@ -113,7 +124,7 @@ func SendYMODEMFile(ctx context.Context, path string, conn io.ReadWriter, progre
 		_, _ = checksum.Write(buf[:n])
 		stats.Bytes += int64(n)
 		if progress != nil {
-			progress(stats.Bytes, info.Size())
+			progress(stats.Bytes, size)
 		}
 		block++
 		if errors.Is(readErr, io.ErrUnexpectedEOF) {

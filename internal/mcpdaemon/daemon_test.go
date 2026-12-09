@@ -144,6 +144,92 @@ func attached(t *testing.T, c *Client, count int) []debugsession.Status {
 		}
 	}
 }
+
+type fakeTransferController struct {
+	mu       sync.Mutex
+	statuses map[string]debugsession.TransferStatus
+	latest   string
+}
+
+func newFakeTransferController() *fakeTransferController {
+	return &fakeTransferController{statuses: make(map[string]debugsession.TransferStatus)}
+}
+
+func (f *fakeTransferController) StartYMODEMUpload(_ context.Context, _ uint64, path string, preCursor func() string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := "tx-1"
+	state := "succeeded"
+	phase := ""
+	written := int64(128)
+	crc := "deadbeef"
+	post := preCursor()
+	if strings.Contains(path, "slow") {
+		id = "tx-slow"
+		state = "running"
+		phase = "waiting_for_receiver"
+		written = 0
+		crc = ""
+		post = ""
+	}
+	f.latest = id
+	f.statuses[id] = debugsession.TransferStatus{
+		TransferID:   id,
+		Direction:    "upload",
+		State:        state,
+		Phase:        phase,
+		Path:         path,
+		WrittenBytes: written,
+		TotalBytes:   128,
+		Percent:      float64(written) * 100 / 128,
+		CRC32:        crc,
+		DurationMS:   5,
+		PreCursor:    preCursor(),
+		PostCursor:   post,
+	}
+	return id, nil
+}
+
+func (f *fakeTransferController) WaitYMODEM(_ context.Context, _ uint64, transferID string, _ time.Duration) (debugsession.TransferStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if transferID == "" {
+		transferID = f.latest
+	}
+	st, ok := f.statuses[transferID]
+	if !ok {
+		return debugsession.TransferStatus{}, &debugsession.Fault{Code: "not_found", Message: "no transfer"}
+	}
+	return st, nil
+}
+
+func (f *fakeTransferController) CancelYMODEM(_ context.Context, _ uint64, transferID string) (debugsession.TransferStatus, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if transferID == "" {
+		transferID = f.latest
+	}
+	st, ok := f.statuses[transferID]
+	if !ok {
+		return debugsession.TransferStatus{}, &debugsession.Fault{Code: "not_found", Message: "no transfer"}
+	}
+	st.State = "canceled"
+	st.Phase = ""
+	st.Error = "canceled"
+	f.statuses[transferID] = st
+	return st, nil
+}
+
+func (f *fakeTransferController) TransferStatus(_ uint64) *debugsession.TransferStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.latest == "" {
+		return nil
+	}
+	st := f.statuses[f.latest]
+	return &st
+}
+
 func testOptions(t *testing.T) Options {
 	return Options{StateDir: filepath.Join(t.TempDir(), "state"), Version: "test", Stderr: io.Discard}
 }
@@ -161,6 +247,13 @@ func TestDiscoveryBothStartupOrdersMultipleTerminalsAndRestart(t *testing.T) {
 				attached(t, client, 0)
 				if err := client.Call(context.Background(), "send", debugsession.SendInput{SessionID: "missing", Data: "x"}, nil); err == nil {
 					t.Fatal("missing session accepted")
+				}
+				var fault *debugsession.Fault
+				if err := client.Call(context.Background(), "search", debugsession.SearchInput{SessionID: "missing", Pattern: "x"}, nil); !errors.As(err, &fault) || fault.Code != "no_session" {
+					t.Fatalf("search with no session = %v", err)
+				}
+				if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: "missing", Action: "wait"}, nil); !errors.As(err, &fault) || fault.Code != "no_session" {
+					t.Fatalf("ymodem with no session = %v", err)
 				}
 				terminal = startTerminal(t, opts, "one")
 			}
@@ -183,6 +276,9 @@ func TestDiscoveryBothStartupOrdersMultipleTerminalsAndRestart(t *testing.T) {
 			var first, second debugsession.ReadResult
 			if err := client.Call(context.Background(), "read", readIn, &first); err != nil || first.Bytes != 9 {
 				t.Fatalf("read = %+v, %v", first, err)
+			}
+			if first.DataBase64 != "" || first.DataHex != "" {
+				t.Fatalf("default text read populated raw fields: %+v", first)
 			}
 			observer := connectWhenReady(t, opts)
 			if err := observer.Call(context.Background(), "read", readIn, &second); err != nil || first != second {
@@ -221,6 +317,7 @@ func TestMCPClientsAuditAndStopPreserveTerminal(t *testing.T) {
 	logs := &safeBuffer{}
 	opts.Stderr = logs
 	terminal := startTerminal(t, opts, "demo")
+	terminal.session.SetTransferController(newFakeTransferController())
 	client, stop := startTestDaemon(t, opts)
 	attached(t, client, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -241,11 +338,13 @@ func TestMCPClientsAuditAndStopPreserveTerminal(t *testing.T) {
 	}
 	first, second := connect(), connect()
 	tools, err := first.ListTools(ctx, &mcp.ListToolsParams{})
-	if err != nil || len(tools.Tools) != 3 {
+	if err != nil || len(tools.Tools) != 5 {
 		t.Fatalf("tools=%+v, %v", tools, err)
 	}
 	for _, tool := range tools.Tools {
-		if tool.Name != "serial_status" && tool.Name != "serial_read" && tool.Name != "serial_send" {
+		switch tool.Name {
+		case "serial_status", "serial_read", "serial_send", "serial_search", "serial_ymodem":
+		default:
 			t.Fatal(tool.Name)
 		}
 	}
@@ -254,20 +353,88 @@ func TestMCPClientsAuditAndStopPreserveTerminal(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("send=%+v, %v", result, err)
 	}
-	terminal.session.Received(1, []byte("DEVICE_SECRET_OUTPUT"))
-	_, err = second.CallTool(ctx, &mcp.CallToolParams{Name: "serial_read", Arguments: map[string]any{"session_id": id, "wait_ms": 0}})
-	if err != nil {
+	terminal.session.Received(1, []byte("DEVICE_SECRET_OUTPUT\n"))
+	readRes, err := second.CallTool(ctx, &mcp.CallToolParams{Name: "serial_read", Arguments: map[string]any{"session_id": id, "wait_ms": 0}})
+	if err != nil || readRes.IsError {
+		t.Fatalf("read=%+v, %v", readRes, err)
+	}
+	readRaw, _ := json.Marshal(readRes.StructuredContent)
+	var readMap map[string]any
+	if err := json.Unmarshal(readRaw, &readMap); err != nil {
 		t.Fatal(err)
 	}
+	if _, hasBase64 := readMap["data_base64"]; hasBase64 {
+		t.Fatalf("default serial_read included data_base64: %s", readRaw)
+	}
+
+	searchRes, err := second.CallTool(ctx, &mcp.CallToolParams{Name: "serial_search", Arguments: map[string]any{"session_id": id, "pattern": "DEVICE_SECRET_OUTPUT"}})
+	if err != nil || searchRes.IsError {
+		t.Fatalf("search=%+v, %v", searchRes, err)
+	}
+	searchData, _ := json.Marshal(searchRes.StructuredContent)
+	var searchOut debugsession.SearchResult
+	if err := json.Unmarshal(searchData, &searchOut); err != nil {
+		t.Fatal(err)
+	}
+	if searchOut.TotalMatches != 1 || len(searchOut.Matches) != 1 {
+		t.Fatalf("searchOut=%+v", searchOut)
+	}
+
+	ymodemRes, err := first.CallTool(ctx, &mcp.CallToolParams{Name: "serial_ymodem", Arguments: map[string]any{"session_id": id, "action": "upload", "path": "/tmp/fw.bin"}})
+	if err != nil || ymodemRes.IsError {
+		t.Fatalf("ymodem=%+v, %v", ymodemRes, err)
+	}
+	ymodemData, _ := json.Marshal(ymodemRes.StructuredContent)
+	var ymodemOut debugsession.YMODEMResult
+	if err := json.Unmarshal(ymodemData, &ymodemOut); err != nil {
+		t.Fatal(err)
+	}
+	if ymodemOut.TransferID != "tx-1" || ymodemOut.State != "succeeded" || ymodemOut.CRC32 != "deadbeef" || ymodemOut.PostCursor == "" {
+		t.Fatalf("ymodemOut=%+v", ymodemOut)
+	}
+
 	rejected, rejectErr := first.CallTool(ctx, &mcp.CallToolParams{Name: "serial_send", Arguments: map[string]any{"session_id": id}})
 	if rejectErr == nil && !rejected.IsError {
 		t.Fatal("schema validation accepted missing data")
+	}
+	if r, err := first.CallTool(ctx, &mcp.CallToolParams{Name: "serial_search", Arguments: map[string]any{"session_id": id}}); err == nil && !r.IsError {
+		t.Fatal("schema validation accepted missing pattern")
+	}
+	if r, err := first.CallTool(ctx, &mcp.CallToolParams{Name: "serial_ymodem", Arguments: map[string]any{"session_id": id}}); err == nil && !r.IsError {
+		t.Fatal("schema validation accepted missing action")
 	}
 	text := logs.text()
 	if !strings.Contains(text, "invalid tool arguments or unknown tool") {
 		t.Fatalf("schema rejection was not audited: %s", text)
 	}
-	for _, want := range []string{"[ INFO | mcp.started ]", "mcp.client_connected", "mcp.attach", "mcp.send", "mcp.read", "truncated=true", "client_id=", "request_id=", "session_id=", "duration_ms=", "result=\"completed\""} {
+	for _, want := range []string{
+		"[ INFO | mcp.started ]",
+		"mcp.client_connected",
+		"mcp.attach",
+		"mcp.send",
+		"mcp.read",
+		"skipped_bytes=",
+		"mcp.search",
+		"mode=\"literal\"",
+		"matches=1",
+		"total_matches=1",
+		"scanned_bytes=",
+		"mcp.ymodem",
+		"action=\"upload\"",
+		"path=\"/tmp/fw.bin\"",
+		"transfer_id=\"tx-1\"",
+		"state=\"succeeded\"",
+		"written_bytes=128",
+		"total_bytes=128",
+		"crc32=\"deadbeef\"",
+		"post_cursor=",
+		"truncated=true",
+		"client_id=",
+		"request_id=",
+		"session_id=",
+		"duration_ms=",
+		"result=\"completed\"",
+	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %s in %s", want, text)
 		}
@@ -286,6 +453,53 @@ func TestMCPClientsAuditAndStopPreserveTerminal(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(opts.StateDir, "daemon.log")); !os.IsNotExist(err) {
 		t.Fatalf("audit file created: %v", err)
+	}
+}
+
+func TestSearchAndYMODEMRoutingDetachedAndWaitCancel(t *testing.T) {
+	opts := testOptions(t)
+	terminal := startTerminal(t, opts, "demo")
+	terminal.session.SetTransferController(newFakeTransferController())
+	client, _ := startTestDaemon(t, opts)
+	attached(t, client, 1)
+	id := terminal.session.Status().SessionID
+
+	var fault *debugsession.Fault
+	if err := client.Call(context.Background(), "search", debugsession.SearchInput{SessionID: "other", Pattern: "x"}, nil); !errors.As(err, &fault) || fault.Code != "detached" {
+		t.Fatalf("search wrong session = %v", err)
+	}
+	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: "other", Action: "wait"}, nil); !errors.As(err, &fault) || fault.Code != "detached" {
+		t.Fatalf("ymodem wrong session = %v", err)
+	}
+
+	var up debugsession.YMODEMResult
+	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: id, Action: "upload", Path: "/tmp/slow.bin"}, &up); err != nil {
+		t.Fatal(err)
+	}
+	if up.State != "running" || up.TransferID != "tx-slow" {
+		t.Fatalf("upload slow = %+v", up)
+	}
+	var waited debugsession.YMODEMResult
+	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: id, Action: "wait", TransferID: "tx-slow"}, &waited); err != nil {
+		t.Fatal(err)
+	}
+	if waited.State != "running" || waited.TransferID != "tx-slow" {
+		t.Fatalf("wait = %+v", waited)
+	}
+	var canceled debugsession.YMODEMResult
+	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: id, Action: "cancel", TransferID: "tx-slow"}, &canceled); err != nil {
+		t.Fatal(err)
+	}
+	if canceled.State != "canceled" || canceled.TransferID != "tx-slow" {
+		t.Fatalf("cancel = %+v", canceled)
+	}
+
+	if err := terminal.publication.Close(); err != nil {
+		t.Fatal(err)
+	}
+	attached(t, client, 0)
+	if err := client.Call(context.Background(), "search", debugsession.SearchInput{SessionID: id, Pattern: "x"}, nil); !errors.As(err, &fault) || fault.Code != "no_session" {
+		t.Fatalf("search after close = %v", err)
 	}
 }
 

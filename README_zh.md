@@ -39,7 +39,7 @@ https://github.com/user-attachments/assets/0abb2e41-440a-4888-a991-1f1b4079d223
 
 ## 核心功能
 
-- 🤖 **AI 接入** — 通过 stdio MCP 读取设备输出、发送精确字节。
+- 🤖 **AI 接入** — 通过 stdio MCP 读取/检索设备输出、发送精确字节并上传文件。
 - 🖥️ **串口终端** — RawUI、全屏 TUI、Hexdump、自动重连、日志与 YMODEM。
 - 🔬 **二进制调试** — Hex 编辑、字段检查、校验和、分帧与命令收藏。
 - 📝 **离线分析** — 录制、回放、搜索、标记和导出。
@@ -85,9 +85,11 @@ agent 会启动 stdio 进程，并自动启动或复用本机会话 daemon。如
 
 | 工具 | 用途 |
 | --- | --- |
-| `serial_status` | 查找已连接的会话 |
-| `serial_read` | 读取输出，并通过游标继续读取 |
+| `serial_status` | 查找已连接的会话与传输状态 |
+| `serial_read` | 读取输出，支持游标续读、`until` 等待与行过滤 |
 | `serial_send` | 发送文本、Hex 或 base64 字节 |
+| `serial_search` | 检索保留的 1 MiB RX 历史并定位匹配游标 |
+| `serial_ymodem` | 管理 YMODEM 文件上传（`upload`、`wait`、`cancel`） |
 
 配置方式见 [MCP 指南](docs/mcp.md)。
 
