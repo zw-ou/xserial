@@ -122,19 +122,42 @@ func TestUploadPathCaseCollision(t *testing.T) {
 	}
 	var p pathPrompt
 	var out bytes.Buffer
-	for _, b := range []byte("fir\t") {
+	for _, b := range []byte("fir") {
 		p.feed(b, &out)
 	}
-	if string(p.line) != "fir" || !strings.Contains(out.String(), "Firmware.bin") || !strings.Contains(out.String(), "firmware.bin") {
-		t.Fatalf("ambiguous completion: path=%q output=%q", string(p.line), out.String())
+	if string(p.line) != "fir" || !p.showMenu || p.menuActive || p.ghostSuffix() != "" ||
+		!strings.Contains(out.String(), "Firmware.bin") || !strings.Contains(out.String(), "firmware.bin") {
+		t.Fatalf("ambiguous completion: path=%q showMenu=%v menuActive=%v ghost=%q output=%q",
+			string(p.line), p.showMenu, p.menuActive, p.ghostSuffix(), out.String())
 	}
 	p.feed('\t', &out)
-	if string(p.line) != "Firmware.bin" {
-		t.Fatalf("first cycle = %q, want %q", string(p.line), "Firmware.bin")
+	if !p.menuActive || string(p.line) != "Firmware.bin" {
+		t.Fatalf("first cycle: menuActive=%v path=%q, want %q", p.menuActive, string(p.line), "Firmware.bin")
 	}
 	p.feed('\t', &out)
 	if string(p.line) != "firmware.bin" {
 		t.Fatalf("second cycle = %q, want %q", string(p.line), "firmware.bin")
+	}
+}
+
+func TestCommonPrefixCaseCollision(t *testing.T) {
+	matches := []string{"Firmware.bin", "firmware.bin"}
+	got := commonPrefix("fir", matches)
+	if got != "fir" {
+		t.Fatalf("commonPrefix = %q, want %q", got, "fir")
+	}
+	p := pathPrompt{
+		line:     []rune("fir"),
+		cursor:   3,
+		showMenu: true,
+		comp: pathCompletion{
+			matches:     matches,
+			common:      got,
+			prefixMatch: true,
+		},
+	}
+	if ghost := p.ghostSuffix(); ghost != "" {
+		t.Fatalf("ghostSuffix = %q, want empty", ghost)
 	}
 }
 
