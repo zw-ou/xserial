@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -45,39 +47,37 @@ type TextFormatter struct {
 	Color bool
 }
 
-// EventFormatter keeps machine-auditable business events separate from device
-// logs. CRLF also makes it suitable for the raw terminal's local output.
-type EventFormatter struct{}
-
-func (EventFormatter) Format(entry Entry) []byte {
-	var line bytes.Buffer
-	fmt.Fprintf(&line, "[ %s | %s ] time=%s", entry.Level, entry.Message, strconv.Quote(entry.Time.UTC().Format(time.RFC3339Nano)))
-	for i := 0; i+1 < len(entry.Fields); i += 2 {
-		fmt.Fprintf(&line, " %s=%s", entry.Fields[i], formatValue(entry.Fields[i+1]))
-	}
-	line.WriteString("\r\n")
-	return line.Bytes()
-}
-
 func (f TextFormatter) Format(entry Entry) []byte {
 	var line bytes.Buffer
-	fmt.Fprintf(&line, "%s [", entry.Time.Format("15:04:05.000"))
+	ts := entry.Time.Format("15:04:05.000")
+	if f.Color {
+		fmt.Fprintf(&line, "\x1b[2m%s\x1b[0m ", ts)
+	} else {
+		line.WriteString(ts)
+		line.WriteByte(' ')
+	}
 	level := entry.Level.String()
 	if color := levelColor(entry.Level); f.Color && color != "" {
 		fmt.Fprintf(&line, "\x1b[%sm%s\x1b[0m", color, level)
 	} else {
-		fmt.Fprint(&line, level)
+		line.WriteString(level)
 	}
-	fmt.Fprintf(&line, "] %s", entry.Message)
+	if pad := 5 - len(level); pad > 0 {
+		line.WriteString(strings.Repeat(" ", pad))
+	}
+	if entry.Message != "" {
+		line.WriteByte(' ')
+		line.WriteString(entry.Message)
+	}
 	for i := 0; i < len(entry.Fields); i += 2 {
 		key := fmt.Sprint(entry.Fields[i])
 		if i+1 >= len(entry.Fields) {
-			fmt.Fprintf(&line, " %s=%s", key, strconv.Quote("<missing>"))
+			fmt.Fprintf(&line, " %s=<missing>", key)
 			continue
 		}
 		fmt.Fprintf(&line, " %s=%s", key, formatValue(entry.Fields[i+1]))
 	}
-	fmt.Fprint(&line, "\r\n")
+	line.WriteString("\r\n")
 	return line.Bytes()
 }
 
@@ -152,14 +152,31 @@ func levelColor(level Level) string {
 }
 
 func formatValue(value any) string {
+	var s string
 	switch value := value.(type) {
 	case string:
-		return strconv.Quote(value)
+		s = value
 	case []byte:
-		return strconv.Quote(string(value))
+		s = string(value)
 	case error:
-		return strconv.Quote(value.Error())
+		s = value.Error()
 	default:
-		return fmt.Sprint(value)
+		s = fmt.Sprint(value)
 	}
+	if needsQuoting(s) {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+func needsQuoting(s string) bool {
+	if s == "" || !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if r == '"' || r == '=' || r == '\\' || unicode.IsSpace(r) || !unicode.IsPrint(r) {
+			return true
+		}
+	}
+	return false
 }

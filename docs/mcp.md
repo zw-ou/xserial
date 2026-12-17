@@ -358,7 +358,7 @@ Startup, shutdown, client connections, attach/detach and tool results are
 recorded using this format:
 
 ```text
-[ INFO | mcp.send ] time="2026-10-01T12:00:00Z" client_id="..." request_id="..." bytes=9 preview="uname -a\n" truncated=false session_id="..." port="/dev/ttyUSB0" cursor="..." delivery="written" duration_ms=1 result="completed"
+12:00:00.000 INFO  mcp.send client_id=... request_id=... bytes=9 preview="uname -a\n" truncated=false session_id=... port=/dev/ttyUSB0 cursor=... delivery=written duration_ms=1 result=completed
 ```
 
 `request_id` is an assigned audit correlation ID, preserved through IPC.

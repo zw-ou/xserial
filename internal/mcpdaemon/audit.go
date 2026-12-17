@@ -37,7 +37,7 @@ func newAudit(output io.Writer) *auditLog {
 }
 
 func (a *auditLog) event(event string, fields ...any) {
-	line := logging.EventFormatter{}.Format(logging.Entry{Time: time.Now(), Level: logging.InfoLevel, Message: event, Fields: fields})
+	line := logging.TextFormatter{}.Format(logging.Entry{Time: time.Now(), Level: logging.InfoLevel, Message: event, Fields: fields})
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.output != nil {
@@ -62,7 +62,7 @@ func (a *auditLog) read(ctx context.Context, in AuditInput) (AuditResult, error)
 			return result, nil
 		}
 		if len(a.entries) > 0 && in.After+1 < a.entries[0].Sequence {
-			result.Lines = append(result.Lines, logging.EventFormatter{}.Format(logging.Entry{Time: time.Now(), Level: logging.WarnLevel, Message: "mcp.audit_gap", Fields: []any{"dropped_events", a.entries[0].Sequence - in.After - 1}}))
+			result.Lines = append(result.Lines, logging.TextFormatter{}.Format(logging.Entry{Time: time.Now(), Level: logging.WarnLevel, Message: "mcp.audit_gap", Fields: []any{"dropped_events", a.entries[0].Sequence - in.After - 1}}))
 		}
 		for _, entry := range a.entries {
 			if entry.Sequence > in.After {

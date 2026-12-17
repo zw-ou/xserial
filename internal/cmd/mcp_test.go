@@ -418,7 +418,7 @@ func TestReusedStdioBridgePrintsAuditOnlyToStderr(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Contains(data, []byte("audit-probe")) && bytes.Contains(data, []byte("[ INFO | mcp.send ]")) {
+		if bytes.Contains(data, []byte("audit-probe")) && bytes.Contains(data, []byte("INFO  mcp.send")) {
 			break
 		}
 		select {
