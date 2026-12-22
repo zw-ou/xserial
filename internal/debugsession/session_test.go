@@ -285,3 +285,46 @@ func TestSessionYMODEMValidationAndErrors(t *testing.T) {
 		t.Fatalf("canceled err = %v", err)
 	}
 }
+
+func TestSessionClearAndClearHistory(t *testing.T) {
+	s := New(Connection{Port: "test"})
+	if cleared := s.ClearHistory(); cleared != 0 {
+		t.Fatalf("detached ClearHistory = %d, want 0", cleared)
+	}
+	_, err := s.Clear(context.Background(), ClearInput{SessionID: "missing"})
+	assertFaultCode(t, err, "detached")
+
+	s.ConnectionChanged(1, true)
+	sid := s.Status().SessionID
+	s.Received(1, []byte("hello\n"))
+	s.Written(1, 3)
+
+	if cleared := s.ClearHistory(); cleared != 6 {
+		t.Fatalf("ClearHistory = %d, want 6", cleared)
+	}
+	if back := s.CursorBack(1, 100); back != sid+":6" {
+		t.Fatalf("CursorBack after clear = %q, want %q", back, sid+":6")
+	}
+	st := s.Status()
+	if st.SessionID != sid || st.State != "connected" || st.RXBytes != 6 || st.TXBytes != 3 || st.Cursor != sid+":6" {
+		t.Fatalf("status after ClearHistory = %+v", st)
+	}
+	if tx, rx := s.Traffic(); tx != 3 || rx != 6 {
+		t.Fatalf("Traffic = (%d, %d), want (3, 6)", tx, rx)
+	}
+
+	s.Received(1, []byte("world\n"))
+	res, err := s.Clear(context.Background(), ClearInput{SessionID: sid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SessionID != sid || res.ClearedBytes != 6 || res.Cursor != sid+":12" || res.State != "connected" {
+		t.Fatalf("Clear = %+v", res)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := s.Clear(ctx, ClearInput{SessionID: sid}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Clear err = %v", err)
+	}
+}

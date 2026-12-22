@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const protocolVersion = 4
+const protocolVersion = 5
 
 var ErrRunning = errors.New("xserial MCP daemon is already running")
 var ErrIncompatible = errors.New("incompatible xserial MCP daemon; stop it before restarting with this executable")

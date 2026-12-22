@@ -53,7 +53,7 @@ xserial list
 xserial /dev/ttyUSB0
 ```
 
-macOS 可使用 `/dev/cu.usbserial-0001`（`xserial list` 默认隐藏系统端口和重复的 `/dev/tty.*` 节点，加 `--all` 可全部显示），Windows 使用 `COM3`。按 `<C-p> /` 实时高亮关键字，按 `<C-p> h` 查看帮助，按 `<C-p> q` 退出。
+macOS 可使用 `/dev/cu.usbserial-0001`（`xserial list` 默认隐藏系统端口和重复的 `/dev/tty.*` 节点，加 `--all` 可全部显示），Windows 使用 `COM3`。按 `<C-p> /` 实时高亮关键字，按 `<C-p> l`（或 `<C-p> <C-l>`）清屏并清空 MCP RX 缓存，按 `<C-p> h` 查看帮助，按 `<C-p> q` 退出。
 
 也可以在源码目录通过原生 Go 编译：`go build ./cmd/xserial`。
 
@@ -90,6 +90,7 @@ agent 会启动 stdio 进程，并自动启动或复用本机会话 daemon。如
 | `serial_send` | 发送文本、Hex 或 base64 字节 |
 | `serial_search` | 检索保留的 1 MiB RX 历史并定位匹配游标 |
 | `serial_ymodem` | 管理 YMODEM 文件上传（`upload`、`wait`、`cancel`） |
+| `serial_clear` | 清空保留的 RX 历史缓存而不断开会话（使后续无游标读取/检索仅见新输出） |
 
 配置方式见 [MCP 指南](docs/mcp.md)。
 

@@ -90,6 +90,12 @@ func (c sessionCaller) handle(ctx context.Context, op string, rawInput json.RawM
 			return nil, err
 		}
 		return c.session.YMODEM(ctx, in)
+	case "clear":
+		in, err := decode[debugsession.ClearInput](rawInput)
+		if err != nil {
+			return nil, err
+		}
+		return c.session.Clear(ctx, in)
 	default:
 		return nil, &debugsession.Fault{Code: "invalid_argument", Message: "unsupported terminal operation"}
 	}

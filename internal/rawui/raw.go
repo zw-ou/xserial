@@ -36,6 +36,7 @@ type Config struct {
 	ChopLongLines bool
 	StatusBar     *StatusBar
 	Logger        *logging.Logger
+	OnClear       func()
 }
 
 type Frontend struct {
@@ -69,6 +70,7 @@ type localAction int
 
 const (
 	actionHelp localAction = iota
+	actionClear
 	actionInfo
 	actionSearch
 	actionYMODEMUpload
@@ -85,6 +87,7 @@ type localCommand struct {
 
 var localCommands = []localCommand{
 	{keys: "/", label: "/", description: "highlight matching output", action: actionSearch},
+	{keys: "lL\x0c", label: "l", description: "clear screen and MCP history", action: actionClear},
 	{keys: "iI", label: "i", description: "show connection configuration", action: actionInfo},
 	{keys: "hH?", label: "h", description: "show this help", action: actionHelp},
 	{keys: "\x15", label: "<C-u>", description: "upload file with YMODEM", action: actionYMODEMUpload},
@@ -354,6 +357,21 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						if !bar.isActive() {
 							fmt.Fprint(f.cfg.Local, "\r\n")
 							renderLocalSearchPrompt()
+						}
+					case actionClear:
+						highlightFlushTimer.Stop()
+						highlighter.ResetDisplay()
+						cleared, err := bar.clear()
+						if err != nil {
+							return fmt.Errorf("clear screen: %w", err)
+						}
+						if !cleared {
+							if _, err := io.WriteString(f.cfg.Local, "\x1b[0m\x1b[2J\x1b[3J\x1b[H"); err != nil {
+								return fmt.Errorf("clear screen: %w", err)
+							}
+						}
+						if f.cfg.OnClear != nil {
+							f.cfg.OnClear()
 						}
 					case actionInfo:
 						cfg := f.cfg.Connection

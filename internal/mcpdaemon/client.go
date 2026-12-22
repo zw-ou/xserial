@@ -122,6 +122,12 @@ func (c *Client) YMODEM(ctx context.Context, in debugsession.YMODEMInput) (debug
 	return out, err
 }
 
+func (c *Client) Clear(ctx context.Context, in debugsession.ClearInput) (debugsession.ClearResult, error) {
+	var out debugsession.ClearResult
+	err := c.call(ctx, "clear", in, &out)
+	return out, err
+}
+
 func (c *Client) ClientConnected(ctx context.Context) error {
 	return c.call(ctx, "client_connected", struct{}{}, nil)
 }

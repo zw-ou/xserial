@@ -65,6 +65,15 @@ func (s *testService) YMODEM(_ context.Context, in debugsession.YMODEMInput) (de
 	}, nil
 }
 
+func (s *testService) Clear(_ context.Context, in debugsession.ClearInput) (debugsession.ClearResult, error) {
+	return debugsession.ClearResult{
+		SessionID:    in.SessionID,
+		Cursor:       in.SessionID + ":64",
+		ClearedBytes: 64,
+		State:        "connected",
+	}, nil
+}
+
 func (s *testService) ClientConnected(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -102,6 +111,9 @@ func (s serviceOnly) Search(ctx context.Context, in debugsession.SearchInput) (d
 }
 func (s serviceOnly) YMODEM(ctx context.Context, in debugsession.YMODEMInput) (debugsession.YMODEMResult, error) {
 	return s.inner.YMODEM(ctx, in)
+}
+func (s serviceOnly) Clear(ctx context.Context, in debugsession.ClearInput) (debugsession.ClearResult, error) {
+	return s.inner.Clear(ctx, in)
 }
 
 func TestMCPToolsSchemasResultsAndWriteFailure(t *testing.T) {
@@ -143,6 +155,7 @@ func TestMCPToolsSchemasResultsAndWriteFailure(t *testing.T) {
 		"serial_send":   false,
 		"serial_search": true,
 		"serial_ymodem": false,
+		"serial_clear":  false,
 	}
 	if len(tools.Tools) != len(wantReadOnly) {
 		t.Fatalf("tools = %d, want %d", len(tools.Tools), len(wantReadOnly))
@@ -214,6 +227,19 @@ func TestMCPToolsSchemasResultsAndWriteFailure(t *testing.T) {
 		t.Fatalf("ymodem failure = %+v, %v", ymodemFail, err)
 	}
 
+	clearRes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "serial_clear", Arguments: map[string]any{"session_id": "s"}})
+	if err != nil || clearRes.IsError {
+		t.Fatalf("clear result = %+v, %v", clearRes, err)
+	}
+	data, _ = json.Marshal(clearRes.StructuredContent)
+	var cleared debugsession.ClearResult
+	if err := json.Unmarshal(data, &cleared); err != nil {
+		t.Fatal(err)
+	}
+	if cleared.SessionID != "s" || cleared.ClearedBytes != 64 || cleared.Cursor != "s:64" {
+		t.Fatalf("clear = %+v", cleared)
+	}
+
 	failed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "serial_send", Arguments: map[string]any{"session_id": "s", "data": "command\n"}})
 	if err != nil || !failed.IsError {
 		t.Fatalf("send failure = %+v, %v", failed, err)
@@ -249,11 +275,15 @@ func TestMCPToolsSchemasResultsAndWriteFailure(t *testing.T) {
 	if err == nil && !invalidYMODEM.IsError {
 		t.Fatal("missing action accepted for serial_ymodem")
 	}
+	invalidClear, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "serial_clear", Arguments: map[string]any{}})
+	if err == nil && !invalidClear.IsError {
+		t.Fatal("missing session_id accepted for serial_clear")
+	}
 
 	svc.mu.Lock()
 	rejected := append([]debugsession.RejectedTool(nil), svc.rejected...)
 	svc.mu.Unlock()
-	if len(rejected) != 3 || rejected[0].Operation != "read" || rejected[1].Operation != "search" || rejected[1].SessionID != "s" || rejected[2].Operation != "ymodem" {
+	if len(rejected) != 4 || rejected[0].Operation != "read" || rejected[1].Operation != "search" || rejected[1].SessionID != "s" || rejected[2].Operation != "ymodem" || rejected[3].Operation != "clear" {
 		t.Fatalf("rejected = %+v", rejected)
 	}
 }

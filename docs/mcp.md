@@ -98,16 +98,17 @@ local session daemon in the foreground.
    remains valid.
 4. Restart the MCP client and call `serial_status` to discover terminal sessions.
 
-The local IPC protocol version is now 4. A new stdio process rejects an old
+The local IPC protocol version is now 5. A new stdio process rejects an old
 daemon, and the daemon reports incompatible terminal publications with
 `mcp.session_incompatible`. Both daemon and terminal processes must use a
 compatible executable.
 
 ## Tools
 
-Five tools are exposed: `serial_status`, `serial_read`, `serial_send`,
-`serial_search` and `serial_ymodem`. Opening, closing and configuring ports
-remain terminal actions. There is no controller lease or control handover.
+Six tools are exposed: `serial_status`, `serial_read`, `serial_send`,
+`serial_search`, `serial_ymodem` and `serial_clear`. Opening, closing and
+configuring ports remain terminal actions. There is no controller lease or
+control handover.
 
 1. Call `serial_status` and choose a session from `sessions`:
 
@@ -312,6 +313,22 @@ Closed-loop workflow:
    `tail_output`). Never automatically retry a failed upload before inspecting
    `serial_status` and post-transfer output.
 
+## Clearing RX history (`serial_clear`)
+
+Call `serial_clear` with `{"session_id":"<id>"}` to discard the session's
+retained 1 MiB RX buffer without detaching or changing `session_id`:
+
+- Returns `session_id`, `cursor`, `cleared_bytes`, `state`, and optional `error`.
+- Subsequent cursor-less `serial_read` and `serial_search` calls scan only new
+  bytes received after the clear, helping AI agents keep context focused after
+  long boot logs or previous tasks.
+- Pre-clear cursors remain monotonic and report `reason: "gap"` on read,
+  advancing to the new start offset.
+- `serial_clear` affects only the MCP RX buffer; it does not clear the user's
+  terminal display. Conversely, clearing the terminal screen in RawUI
+  (`<C-p> l` or `<C-p> <C-l>`) or clearing traffic in Workbench (`Ctrl-L`) also
+  clears the MCP RX history buffer.
+
 ## Discovery, authentication and lifecycle
 
 The default private state directory is the OS user cache directory plus
@@ -367,9 +384,9 @@ at most 256 raw bytes, escaped for safe display, with `truncated=true` when
 needed. Read audits include cursor, byte count, `next_cursor`, `skipped_bytes`
 and return reason; search audits include mode, match counts and `scanned_bytes`;
 YMODEM audits include action, path, `transfer_id`, state, byte counts, `crc32`
-and `post_cursor`—all without copying device output or search patterns. Stdio
-subscribers use a bounded audit stream; slow subscribers receive an explicit
-gap record.
+and `post_cursor`; clear audits include `cleared_bytes` and `cursor`—all
+without copying device output or search patterns. Stdio subscribers use a
+bounded audit stream; slow subscribers receive an explicit gap record.
 
 MCP audit records appear on the MCP daemon or stdio bridge's stderr.
 RawUI, TUI and workbench leave auditing to MCP and display only their own

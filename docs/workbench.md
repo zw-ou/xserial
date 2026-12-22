@@ -21,6 +21,7 @@ The editor accepts compact Hex with an even number of digits, whitespace or comm
 | End | Resume following the latest traffic |
 | Ctrl-S | Name and save the current command; an existing name updates that command |
 | Ctrl-O | Load a favorite into the editor for review |
+| Ctrl-L | Clear traffic and MCP RX history |
 | Ctrl-P | Open the local command menu |
 | Ctrl-C | Quit and restore the terminal |
 

@@ -166,6 +166,36 @@ func (b *StatusBar) resizeLocked() error {
 	return err
 }
 
+func (b *StatusBar) clear() (bool, error) {
+	if b == nil {
+		return false, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.started {
+		return false, nil
+	}
+	prefix := ""
+	if b.parser.State() != parser.GroundState {
+		prefix = "\x18"
+		b.parser.Reset()
+	}
+	if err := b.resizeLocked(); err != nil {
+		return false, err
+	}
+	if !b.active {
+		_, err := io.WriteString(b.dst, prefix+"\x1b[0m\x1b[2J\x1b[3J\x1b[H")
+		return true, err
+	}
+	line := b.view(time.Now())
+	_, err := fmt.Fprintf(b.dst, "%s\x1b[0m\x1b[2J\x1b[3J\x1b[1;%dr\x1b[H\x1b7\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b8",
+		prefix, b.height-1, b.height, line)
+	if err == nil {
+		b.lastLine = line
+	}
+	return true, err
+}
+
 func (b *StatusBar) close() error {
 	if b == nil {
 		return nil
@@ -374,6 +404,7 @@ func (b *StatusBar) searchView(width int) string {
 
 var normalTips = []string{
 	"<C-p> / search highlight",
+	"<C-p> l clear screen",
 	"<C-p> h help",
 	"<C-p> i port info",
 	"<C-p> <C-u> upload file",

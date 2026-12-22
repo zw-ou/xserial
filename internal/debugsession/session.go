@@ -226,6 +226,37 @@ func (s *Session) Read(ctx context.Context, in ReadInput) (ReadResult, error) {
 	return h.read(ctx, in)
 }
 
+// ClearHistory discards retained RX history for the current connection without
+// changing the session identity or detaching MCP clients.
+func (s *Session) ClearHistory() uint64 {
+	s.mu.Lock()
+	h := s.history
+	s.mu.Unlock()
+	if h == nil {
+		return 0
+	}
+	cleared, _, _, _ := h.clear()
+	return cleared
+}
+
+func (s *Session) Clear(ctx context.Context, in ClearInput) (ClearResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ClearResult{}, err
+	}
+	h, _, _, err := s.lookup(in.SessionID)
+	if err != nil {
+		return ClearResult{}, err
+	}
+	cleared, cursor, state, errStr := h.clear()
+	return ClearResult{
+		SessionID:    in.SessionID,
+		Cursor:       cursor,
+		ClearedBytes: cleared,
+		State:        state,
+		Error:        errStr,
+	}, nil
+}
+
 func (s *Session) Search(ctx context.Context, in SearchInput) (SearchResult, error) {
 	cfg, err := parseSearchConfig(in)
 	if err != nil {

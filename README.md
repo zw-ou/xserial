@@ -53,7 +53,7 @@ xserial list
 xserial /dev/ttyUSB0
 ```
 
-On macOS, use a port such as `/dev/cu.usbserial-0001` (`xserial list` hides system ports and the duplicate `/dev/tty.*` nodes; add `--all` to show them); on Windows, use `COM3`. Press `<C-p> /` for live keyword highlighting, `<C-p> h` for help, or `<C-p> q` to quit.
+On macOS, use a port such as `/dev/cu.usbserial-0001` (`xserial list` hides system ports and the duplicate `/dev/tty.*` nodes; add `--all` to show them); on Windows, use `COM3`. Press `<C-p> /` for live keyword highlighting, `<C-p> l` (or `<C-p> <C-l>`) to clear the screen and MCP RX history, `<C-p> h` for help, or `<C-p> q` to quit.
 
 You can also build a source checkout with native Go: `go build ./cmd/xserial`.
 
@@ -92,6 +92,7 @@ See [migration steps](docs/mcp.md#upgrade-an-existing-mcp-configuration).
 | `serial_send` | Send text, Hex, or base64 bytes |
 | `serial_search` | Search the retained 1 MiB RX buffer and locate match cursors |
 | `serial_ymodem` | Manage YMODEM file uploads (`upload`, `wait`, `cancel`) |
+| `serial_clear` | Discard retained RX history without detaching (`serial_read`/`serial_search` see only new output) |
 
 See the [MCP guide](docs/mcp.md) for setup.
 

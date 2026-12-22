@@ -414,3 +414,82 @@ func TestReadRejectsInvalidInputs(t *testing.T) {
 		assertFaultCode(t, err, "invalid_argument")
 	}
 }
+
+func TestHistoryClearPreservesMonotonicCursorsAndReportsGaps(t *testing.T) {
+	h := newHistory("s", 128)
+	if cleared, cursor, _, _ := h.clear(); cleared != 0 || cursor != "s:0" {
+		t.Fatalf("empty clear = (%d, %q), want (0, s:0)", cleared, cursor)
+	}
+
+	h.append([]byte("old-error-line\n"))
+	cleared, cursor, state, _ := h.clear()
+	if cleared != 15 || cursor != "s:15" || state != "connected" {
+		t.Fatalf("clear = (%d, %q, %q), want (15, s:15, connected)", cleared, cursor, state)
+	}
+
+	// Cursor-less read and search after clear see empty history without a spurious gap.
+	afterRead, err := h.read(context.Background(), ReadInput{WaitMS: ptr(0), Format: "text+base64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRead.Bytes != 0 || afterRead.Reason != "snapshot" || afterRead.DroppedBytes != 0 || afterRead.NextCursor != "s:15" {
+		t.Fatalf("after clear read = %+v", afterRead)
+	}
+	cfg, err := parseSearchConfig(SearchInput{Pattern: "old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterSearch, err := h.search(context.Background(), SearchInput{Pattern: "old"}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterSearch.TotalMatches != 0 || afterSearch.ScannedBytes != 0 || afterSearch.StartCursor != "s:15" || afterSearch.EndCursor != "s:15" || afterSearch.DroppedBytes != 0 {
+		t.Fatalf("after clear search = %+v", afterSearch)
+	}
+
+	// Pre-clear cursors report a gap and advance to the post-clear start.
+	gapRead, err := h.read(context.Background(), ReadInput{Cursor: "s:0", WaitMS: ptr(0)})
+	if err != nil || gapRead.Reason != "gap" || gapRead.DroppedBytes != 15 || gapRead.NextCursor != "s:15" {
+		t.Fatalf("pre-clear stream read = %+v, %v", gapRead, err)
+	}
+	gapUntil, err := h.read(context.Background(), ReadInput{Cursor: "s:4", Until: "old", WaitMS: ptr(50)})
+	if err != nil || gapUntil.Reason != "gap" || gapUntil.DroppedBytes != 11 || gapUntil.NextCursor != "s:15" {
+		t.Fatalf("pre-clear until read = %+v, %v", gapUntil, err)
+	}
+	gapSearch, err := h.search(context.Background(), SearchInput{Pattern: "old", SinceCursor: "s:4"}, cfg)
+	if err != nil || gapSearch.DroppedBytes != 11 || gapSearch.ScannedBytes != 0 {
+		t.Fatalf("pre-clear search = %+v, %v", gapSearch, err)
+	}
+
+	// New output after clear works cleanly without seeing cleared bytes.
+	h.append([]byte("new-ok\n"))
+	newRead, err := h.read(context.Background(), ReadInput{WaitMS: ptr(0), Format: "text+base64"})
+	if err != nil || raw(t, newRead) != "new-ok\n" || newRead.DroppedBytes != 0 || newRead.NextCursor != "s:22" {
+		t.Fatalf("post-clear read = %+v, %v", newRead, err)
+	}
+	newCfg, err := parseSearchConfig(SearchInput{Pattern: "new-ok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSearch, err := h.search(context.Background(), SearchInput{Pattern: "new-ok"}, newCfg)
+	if err != nil || newSearch.TotalMatches != 1 || newSearch.ScannedBytes != 7 || newSearch.Matches[0].Cursor != "s:15" {
+		t.Fatalf("post-clear search = %+v, %v", newSearch, err)
+	}
+
+	// Waiting until-read wakes immediately when cleared and reports gap.
+	waitDone := make(chan ReadResult, 1)
+	go func() {
+		res, _ := h.read(context.Background(), ReadInput{Cursor: "s:15", Until: "never", WaitMS: ptr(5000)})
+		waitDone <- res
+	}()
+	time.Sleep(10 * time.Millisecond)
+	h.clear()
+	select {
+	case woke := <-waitDone:
+		if woke.Reason != "gap" || woke.DroppedBytes != 7 || woke.NextCursor != "s:22" {
+			t.Fatalf("woken until read = %+v", woke)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("waiting readUntil did not wake on clear")
+	}
+}

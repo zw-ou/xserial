@@ -111,3 +111,34 @@ func TestHighlightWriterPreservesSurroundingSGRAndEscapes(t *testing.T) {
 		t.Fatalf("got %q, want %q", out.String(), want)
 	}
 }
+
+func TestHighlightWriterResetDisplayPreservesQuery(t *testing.T) {
+	var out bytes.Buffer
+	w := newHighlightWriterWithStyle(&out, "<HL>")
+	if err := w.SetQuery("fail"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("\x1b[31mfa")); err != nil {
+		t.Fatal(err)
+	}
+	if !w.HasPending() {
+		t.Fatal("expected pending prefix before ResetDisplay")
+	}
+	w.ResetDisplay()
+	if w.HasPending() || w.activeSGR != "" {
+		t.Fatalf("ResetDisplay left state pending=%v activeSGR=%q", w.HasPending(), w.activeSGR)
+	}
+	out.Reset()
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("unexpected flush after ResetDisplay: %q", out.String())
+	}
+	if _, err := w.Write([]byte("FAIL")); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "<HL>FAIL\x1b[0m" {
+		t.Fatalf("post-reset highlight = %q, want %q", got, "<HL>FAIL\x1b[0m")
+	}
+}

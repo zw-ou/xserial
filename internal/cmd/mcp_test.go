@@ -805,10 +805,75 @@ func TestMCPEndToEndYMODEMClosedLoopAndDetach(t *testing.T) {
 		{"serial_search", map[string]any{"session_id": sid, "pattern": "Flash"}},
 		{"serial_send", map[string]any{"session_id": sid, "data": "x"}},
 		{"serial_ymodem", map[string]any{"session_id": sid, "action": "wait"}},
+		{"serial_clear", map[string]any{"session_id": sid}},
 	} {
 		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
 		if err != nil || !res.IsError {
 			t.Fatalf("%s with stale session_id = %+v, %v; want error", tc.name, res, err)
 		}
+	}
+
+	// Phase 4: serial_clear and local ClearHistory discard prior RX output without detaching.
+	sendBytes := func(p string) {
+		if _, err := deviceConn2.Write([]byte(p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sendBytes("stale-before-mcp-clear\n")
+	waitUntil := callTool[debugsession.ReadResult](t, ctx, session, "serial_read", map[string]any{
+		"session_id": newSID,
+		"until":      "stale-before-mcp-clear",
+		"wait_ms":    2000,
+	})
+	if waitUntil.Reason != "match" {
+		t.Fatalf("wait before clear = %+v", waitUntil)
+	}
+	cleared := callTool[debugsession.ClearResult](t, ctx, session, "serial_clear", map[string]any{"session_id": newSID})
+	if cleared.SessionID != newSID || cleared.ClearedBytes == 0 || cleared.State != "connected" {
+		t.Fatalf("serial_clear = %+v", cleared)
+	}
+	afterMCPClear := callTool[debugsession.ReadResult](t, ctx, session, "serial_read", map[string]any{
+		"session_id": newSID,
+		"wait_ms":    0,
+	})
+	if afterMCPClear.Bytes != 0 || afterMCPClear.Reason != "snapshot" {
+		t.Fatalf("read after serial_clear = %+v", afterMCPClear)
+	}
+	searchAfterMCPClear := callTool[debugsession.SearchResult](t, ctx, session, "serial_search", map[string]any{
+		"session_id": newSID,
+		"pattern":    "stale-before-mcp-clear",
+	})
+	if searchAfterMCPClear.TotalMatches != 0 || searchAfterMCPClear.ScannedBytes != 0 {
+		t.Fatalf("search after serial_clear = %+v", searchAfterMCPClear)
+	}
+
+	// Local clear (as triggered by RawUI / Workbench) has the same effect for MCP clients.
+	sendBytes("stale-before-local-clear\n")
+	waitLocal := callTool[debugsession.ReadResult](t, ctx, session, "serial_read", map[string]any{
+		"session_id": newSID,
+		"until":      "stale-before-local-clear",
+		"wait_ms":    2000,
+	})
+	if waitLocal.Reason != "match" {
+		t.Fatalf("wait before local clear = %+v", waitLocal)
+	}
+	if n := debug.ClearHistory(); n == 0 {
+		t.Fatal("debug.ClearHistory() = 0, want > 0")
+	}
+	sendBytes("fresh-after-local-clear\n")
+	waitFresh := callTool[debugsession.ReadResult](t, ctx, session, "serial_read", map[string]any{
+		"session_id": newSID,
+		"until":      "fresh-after-local-clear",
+		"wait_ms":    2000,
+	})
+	if waitFresh.Reason != "match" {
+		t.Fatalf("wait fresh after local clear = %+v", waitFresh)
+	}
+	searchOld := callTool[debugsession.SearchResult](t, ctx, session, "serial_search", map[string]any{
+		"session_id": newSID,
+		"pattern":    "stale-before-local-clear",
+	})
+	if searchOld.TotalMatches != 0 {
+		t.Fatalf("stale data still searchable after local clear: %+v", searchOld)
 	}
 }

@@ -325,3 +325,40 @@ func TestStatusBarSearchInlineAndActiveBadge(t *testing.T) {
 		t.Fatalf("expected active search badge, got %q", badge)
 	}
 }
+
+func TestStatusBarClearResetsRegionAndRedrawsFooter(t *testing.T) {
+	var out bytes.Buffer
+	b := &StatusBar{
+		dst:     &out,
+		parser:  ansi.NewParser(),
+		started: true,
+		active:  true,
+		width:   80,
+		height:  24,
+		state:   "Connected",
+		size:    func() (int, int, error) { return 80, 24, nil },
+		cfg:     session.ConnectionConfig{PortName: "/dev/cu.usbserial", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"},
+	}
+
+	cleared, err := b.clear()
+	if err != nil || !cleared {
+		t.Fatalf("clear = (%v, %v), want (true, nil)", cleared, err)
+	}
+	got := out.String()
+	wantPrefix := "\x1b[0m\x1b[2J\x1b[3J\x1b[1;23r\x1b[H\x1b7\x1b[24;1H\x1b[0m\x1b[2K"
+	if !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, "\x1b8") || !strings.Contains(got, "115200/8N1") {
+		t.Fatalf("clear output = %q", got)
+	}
+
+	// Mid-escape parser state cancels the unfinished sequence before clearing.
+	b.parser.Advance(0x1b)
+	b.parser.Advance('[')
+	out.Reset()
+	cleared, err = b.clear()
+	if err != nil || !cleared {
+		t.Fatalf("mid-escape clear = (%v, %v)", cleared, err)
+	}
+	if !strings.HasPrefix(out.String(), "\x18"+wantPrefix) {
+		t.Fatalf("mid-escape clear output = %q", out.String())
+	}
+}

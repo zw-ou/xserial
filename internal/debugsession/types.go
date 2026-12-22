@@ -148,6 +148,18 @@ type YMODEMResult struct {
 	TransferStatus
 }
 
+type ClearInput struct {
+	SessionID string `json:"session_id"`
+}
+
+type ClearResult struct {
+	SessionID    string `json:"session_id"`
+	Cursor       string `json:"cursor"`
+	ClearedBytes uint64 `json:"cleared_bytes"`
+	State        string `json:"state"`
+	Error        string `json:"error,omitempty"`
+}
+
 func invalid(format string, args ...any) error {
 	return fault("invalid_argument", fmt.Sprintf(format, args...))
 }

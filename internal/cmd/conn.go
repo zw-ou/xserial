@@ -168,9 +168,10 @@ func runConn(ctx context.Context, opts connOptions) (runErr error) {
 		defer receiveLogFile.Close()
 	}
 
-	frontend := buildFrontend(opts, connectionConfig, favorites, deviceOutput, logger, statusBar, recorder)
-
 	debug := debugsession.New(debugsession.Connection{})
+	onClear := func() { debug.ClearHistory() }
+	frontend := buildFrontend(opts, connectionConfig, favorites, deviceOutput, logger, statusBar, recorder, onClear)
+
 	publication, publishErr := publishTerminal(ctx, opts.stateDir, debug)
 	if publishErr != nil {
 		logger.Warn("mcp.publish_failed", "error", publishErr)
@@ -236,6 +237,7 @@ func buildFrontend(
 	logger *logging.Logger,
 	statusBar *rawui.StatusBar,
 	recorder *capture.Writer,
+	onClear func(),
 ) session.Frontend {
 	if opts.workbench {
 		var markRecorder workbench.MarkRecorder
@@ -250,6 +252,7 @@ func buildFrontend(
 			Favorites:     favorites,
 			Framing:       opts.framing,
 			Recorder:      markRecorder,
+			OnClear:       onClear,
 		})
 	}
 	if opts.tui {
@@ -276,6 +279,7 @@ func buildFrontend(
 		Local:         logger,
 		Logger:        logger,
 		TimeFormat:    opts.timeFormat,
+		OnClear:       onClear,
 	})
 }
 

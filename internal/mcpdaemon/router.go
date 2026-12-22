@@ -182,6 +182,8 @@ func (r *router) handle(ctx context.Context, op string, rawInput json.RawMessage
 			return r.handleSearch(ctx, rawInput, fields)
 		case "ymodem":
 			return r.handleYMODEM(ctx, rawInput, fields)
+		case "clear":
+			return r.handleClear(ctx, rawInput, fields)
 		default:
 			return nil, &debugsession.Fault{Code: "invalid_argument", Message: "unsupported MCP operation"}
 		}
@@ -226,7 +228,7 @@ func (r *router) handleToolRejected(ctx context.Context, rawInput json.RawMessag
 	identity := debugsession.RequestIdentity(ctx)
 	event := "mcp.tool_rejected"
 	switch in.Operation {
-	case "status", "read", "send", "search", "ymodem":
+	case "status", "read", "send", "search", "ymodem", "clear":
 		event = "mcp." + in.Operation
 	}
 	r.audit.event(event, "client_id", identity.ClientID, "request_id", identity.RequestID, "session_id", in.SessionID, "duration_ms", in.DurationMS, "result", "failed", "error", "invalid tool arguments or unknown tool")
@@ -343,6 +345,21 @@ func (r *router) handleYMODEM(ctx context.Context, rawInput json.RawMessage, fie
 		"post_cursor", result.PostCursor,
 	)
 	return result, err
+}
+
+func (r *router) handleClear(ctx context.Context, rawInput json.RawMessage, fields *[]any) (debugsession.ClearResult, error) {
+	in, err := decode[debugsession.ClearInput](rawInput)
+	if err != nil {
+		return debugsession.ClearResult{}, err
+	}
+	*fields = append(*fields, "session_id", in.SessionID)
+	client, _, err := r.requireTerminal(in.SessionID, fields)
+	if err != nil {
+		return debugsession.ClearResult{}, err
+	}
+	result, err := client.Clear(ctx, in)
+	*fields = append(*fields, "cleared_bytes", result.ClearedBytes, "cursor", result.Cursor)
+	return result, mapDisconnectedFault(ctx, err)
 }
 
 func (r *router) requireTerminal(sessionID string, fields *[]any) (*Client, string, error) {

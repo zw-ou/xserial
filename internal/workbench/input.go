@@ -126,6 +126,9 @@ func (m *model) action(action string) tea.Cmd {
 		m.scroll = 0
 		m.status = "Traffic cleared"
 		m.framer.Reset()
+		if m.cfg.OnClear != nil {
+			m.cfg.OnClear()
+		}
 	case "save":
 		if m.saving {
 			m.status = "A save is already in progress"

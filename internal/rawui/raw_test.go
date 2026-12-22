@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,7 +146,7 @@ func TestRawFrontendUsesCtrlPAndRestoresTerminal(t *testing.T) {
 	if got != string([]byte{'v', DefaultPrefixKey}) {
 		t.Fatalf("serial output = %v", []byte(got))
 	}
-	if !bytes.Contains(local.Bytes(), []byte("<C-p> h")) || !bytes.Contains(local.Bytes(), []byte("<C-p> i")) {
+	if !bytes.Contains(local.Bytes(), []byte("<C-p> h")) || !bytes.Contains(local.Bytes(), []byte("<C-p> i")) || !bytes.Contains(local.Bytes(), []byte("<C-p> l")) {
 		t.Fatalf("help = %q", local.String())
 	}
 }
@@ -521,5 +522,90 @@ func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
 	finished = true
 	if err := <-done; err != nil {
 		t.Fatalf("Run() error = %v", err)
+	}
+}
+
+func TestRawFrontendClearScreenShortcutsAndOnClear(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  byte
+	}{
+		{name: "lowercase l", key: 'l'},
+		{name: "uppercase L", key: 'L'},
+		{name: "ctrl-l", key: 0x0c},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("TERM", "xterm-256color")
+			t.Setenv("NO_COLOR", "")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			endpoint := &fakeEndpoint{events: make(chan session.Event, 8), cancel: cancel}
+			inputReader, inputWriter, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer inputReader.Close()
+			defer inputWriter.Close()
+
+			local := &lockedBuffer{}
+			output := &lockedBuffer{}
+			var onClearCount atomic.Int32
+			frontend := New(Config{
+				Terminal: &fakeTerminal{},
+				Input:    inputReader,
+				Output:   output,
+				Local:    local,
+				OnClear:  func() { onClearCount.Add(1) },
+			})
+
+			done := make(chan error, 1)
+			go func() { done <- frontend.Run(ctx, endpoint) }()
+			finished := false
+			defer func() {
+				if !finished {
+					cancel()
+					<-done
+				}
+			}()
+
+			// Enable highlight query and emit a partial prefix before clearing.
+			if _, err := inputWriter.Write([]byte{DefaultPrefixKey, '/', 'e', 'r', 'r', '\r'}); err != nil {
+				t.Fatal(err)
+			}
+			waitForCondition(t, func() bool {
+				return strings.Contains(local.String(), "Highlight: err")
+			})
+			endpoint.events <- session.Received{Data: []byte("ok\r\ner")}
+			waitForCondition(t, func() bool {
+				return strings.Contains(output.String(), "ok\r\n")
+			})
+
+			// Trigger clear shortcut.
+			if _, err := inputWriter.Write([]byte{DefaultPrefixKey, tc.key}); err != nil {
+				t.Fatal(err)
+			}
+			waitForCondition(t, func() bool {
+				return strings.Contains(local.String(), "\x1b[0m\x1b[2J\x1b[3J\x1b[H") && onClearCount.Load() == 1
+			})
+
+			// Pending partial prefix was dropped, while active search query remains active.
+			time.Sleep(highlightFlushDelay + 15*time.Millisecond)
+			if strings.Contains(output.String(), "er") {
+				t.Fatalf("pending partial prefix flushed after clear: %q", output.String())
+			}
+			endpoint.events <- session.Received{Data: []byte("ERR")}
+			waitForCondition(t, func() bool {
+				return strings.Contains(output.String(), defaultHighlightSeq+"ERR"+resetSGRSeq)
+			})
+			if len(endpoint.sentBytes()) != 0 {
+				t.Fatalf("clear shortcut leaked bytes to serial port: %v", endpoint.sentBytes())
+			}
+
+			cancel()
+			finished = true
+			if err := <-done; err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+		})
 	}
 }

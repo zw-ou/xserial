@@ -78,7 +78,12 @@ func TestSearchFindsBytesAndCanNavigateMatches(t *testing.T) {
 		t.Fatal("search did not select next match")
 	}
 	m.modal = ""
+	clearedCount := 0
+	m.cfg.OnClear = func() { clearedCount++ }
 	m.action("clear")
+	if clearedCount != 1 {
+		t.Fatalf("OnClear count = %d, want 1", clearedCount)
+	}
 	m.appendTraffic(trafficEntry{Direction: "RX", At: time.Now(), Data: []byte{0xAA}})
 	m.action("inspect")
 	key(m, 'n', "n")

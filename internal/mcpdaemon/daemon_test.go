@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -345,12 +346,12 @@ func TestMCPClientsAuditAndStopPreserveTerminal(t *testing.T) {
 	}
 	first, second := connect(), connect()
 	tools, err := first.ListTools(ctx, &mcp.ListToolsParams{})
-	if err != nil || len(tools.Tools) != 5 {
+	if err != nil || len(tools.Tools) != 6 {
 		t.Fatalf("tools=%+v, %v", tools, err)
 	}
 	for _, tool := range tools.Tools {
 		switch tool.Name {
-		case "serial_status", "serial_read", "serial_send", "serial_search", "serial_ymodem":
+		case "serial_status", "serial_read", "serial_send", "serial_search", "serial_ymodem", "serial_clear":
 		default:
 			t.Fatal(tool.Name)
 		}
@@ -400,6 +401,23 @@ func TestMCPClientsAuditAndStopPreserveTerminal(t *testing.T) {
 		t.Fatalf("ymodemOut=%+v", ymodemOut)
 	}
 
+	beforeClear := terminal.session.Status()
+	clearRes, err := first.CallTool(ctx, &mcp.CallToolParams{Name: "serial_clear", Arguments: map[string]any{"session_id": id}})
+	if err != nil || clearRes.IsError {
+		t.Fatalf("clear=%+v, %v", clearRes, err)
+	}
+	clearData, _ := json.Marshal(clearRes.StructuredContent)
+	var clearOut debugsession.ClearResult
+	if err := json.Unmarshal(clearData, &clearOut); err != nil {
+		t.Fatal(err)
+	}
+	if clearOut.SessionID != id || clearOut.ClearedBytes != beforeClear.RXBytes || clearOut.Cursor != beforeClear.Cursor {
+		t.Fatalf("clearOut=%+v, before=%+v", clearOut, beforeClear)
+	}
+	if r, err := first.CallTool(ctx, &mcp.CallToolParams{Name: "serial_clear", Arguments: map[string]any{}}); err == nil && !r.IsError {
+		t.Fatal("schema validation accepted missing session_id on serial_clear")
+	}
+
 	rejected, rejectErr := first.CallTool(ctx, &mcp.CallToolParams{Name: "serial_send", Arguments: map[string]any{"session_id": id}})
 	if rejectErr == nil && !rejected.IsError {
 		t.Fatal("schema validation accepted missing data")
@@ -435,6 +453,9 @@ func TestMCPClientsAuditAndStopPreserveTerminal(t *testing.T) {
 		"total_bytes=128",
 		"crc32=deadbeef",
 		"post_cursor=",
+		"mcp.clear",
+		"cleared_bytes=" + strconv.FormatUint(beforeClear.RXBytes, 10),
+		"cursor=",
 		"truncated=true",
 		"client_id=",
 		"request_id=",

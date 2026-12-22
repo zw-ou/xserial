@@ -24,6 +24,7 @@ type Service interface {
 	Send(ctx context.Context, in SendInput) (SendResult, error)
 	Search(ctx context.Context, in SearchInput) (SearchResult, error)
 	YMODEM(ctx context.Context, in YMODEMInput) (YMODEMResult, error)
+	Clear(ctx context.Context, in ClearInput) (ClearResult, error)
 }
 
 // ClientObserver receives optional lifecycle and validation telemetry from an MCP server.

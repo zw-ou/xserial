@@ -29,6 +29,7 @@ type Config struct {
 	Favorites     []Favorite
 	Framing       hexdata.FrameConfig
 	Recorder      MarkRecorder
+	OnClear       func()
 }
 
 type Frontend struct{ cfg Config }

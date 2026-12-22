@@ -23,6 +23,7 @@ type history struct {
 	id         string
 	connection Connection // Immutable identity/configuration snapshot.
 	data       []byte
+	start      uint64
 	end        uint64
 	lastData   time.Time
 	state      string
@@ -66,6 +67,19 @@ func (h *history) notify()                     { close(h.changed); h.changed = m
 func (h *history) cursor(offset uint64) string { return fmt.Sprintf("%s:%d", h.id, offset) }
 func (h *history) head() string                { h.mu.Lock(); defer h.mu.Unlock(); return h.cursor(h.end) }
 
+func (h *history) clear() (uint64, string, string, string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	oldest := h.oldestOffset()
+	cleared := h.end - oldest
+	if cleared > 0 {
+		clear(h.data)
+		h.start = h.end
+		h.notify()
+	}
+	return cleared, h.cursor(h.end), h.state, h.err
+}
+
 // copyRange copies [offset, h.end) from the ring buffer. Caller must hold h.mu.
 func (h *history) copyRange(offset uint64) []byte {
 	avail := h.end - offset
@@ -80,10 +94,11 @@ func (h *history) copyRange(offset uint64) []byte {
 }
 
 func (h *history) oldestOffset() uint64 {
-	if h.end > uint64(len(h.data)) {
-		return h.end - uint64(len(h.data))
+	oldest := h.start
+	if h.end > uint64(len(h.data)) && h.end-uint64(len(h.data)) > oldest {
+		oldest = h.end - uint64(len(h.data))
 	}
-	return 0
+	return oldest
 }
 
 // resolveCursor parses a cursor string relative to h.end. Caller must hold h.mu.
@@ -92,13 +107,14 @@ func (h *history) resolveCursor(cursor, emptyMode string, maxBytes uint64) (uint
 	case "now":
 		return h.end, nil
 	case "":
-		if emptyMode == "tail" && h.end > maxBytes {
-			return h.end - maxBytes, nil
+		oldest := h.oldestOffset()
+		if emptyMode == "tail" {
+			if h.end-oldest > maxBytes {
+				return h.end - maxBytes, nil
+			}
+			return oldest, nil
 		}
-		if emptyMode == "oldest" {
-			return h.oldestOffset(), nil
-		}
-		return 0, nil
+		return oldest, nil
 	default:
 		prefix := h.id + ":"
 		if !strings.HasPrefix(cursor, prefix) {

@@ -68,6 +68,13 @@ func (w *highlightWriter) HasPending() bool {
 	return len(w.pending) > 0
 }
 
+func (w *highlightWriter) ResetDisplay() {
+	w.pending = w.pending[:0]
+	w.escBuf = w.escBuf[:0]
+	w.activeSGR = ""
+	w.parser.Reset()
+}
+
 func (w *highlightWriter) SetQuery(query string) error {
 	if err := w.Flush(); err != nil {
 		return err
