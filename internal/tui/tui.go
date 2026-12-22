@@ -9,15 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/charmbracelet/x/ansi"
 )
-
-const maxTranscriptLines = 5000
 
 type Config struct {
 	Input      io.Reader
@@ -94,16 +91,16 @@ var commands = []command{
 }
 
 type model struct {
-	endpoint                middleware.Endpoint
-	listPorts               func() ([]PortOption, error)
-	portName                string
-	baud                    int
-	dataBits                int
-	parity                  string
-	stopBits                string
-	width                   int
-	height                  int
-	lines                   []string
+	endpoint  middleware.Endpoint
+	listPorts func() ([]PortOption, error)
+	portName  string
+	baud      int
+	dataBits  int
+	parity    string
+	stopBits  string
+	width     int
+	height    int
+	terminalScreen
 	connected               bool
 	palette                 bool
 	paletteIndex            int
@@ -114,16 +111,6 @@ type model struct {
 	err                     error
 	sendQueue               [][]byte
 	sending                 bool
-	terminalCol             int
-	terminalRow             int
-	terminalCols            int
-	terminalRows            int
-	screenTop               int
-	savedCol                int
-	savedRow                int
-	terminalSGR             string
-	terminalANSI            []byte
-	lineStyles              [][]string
 	configuration           configurationState
 	focus                   focusTarget
 	configurationFocusIndex int
@@ -135,7 +122,7 @@ func newModel(endpoint middleware.Endpoint, cfg Config) *model {
 		endpoint: endpoint, listPorts: cfg.ListPorts, portName: cfg.PortName,
 		baud: cfg.Baud, dataBits: dataBits, parity: parity, stopBits: stopBits,
 		connected: true, status: "Ready",
-		lines: []string{""}, lineStyles: [][]string{nil}, terminalCols: 80, terminalRows: 1,
+		terminalScreen: newTerminalScreen(),
 	}
 }
 
@@ -312,8 +299,7 @@ func navigationKey(key string) string {
 }
 
 func (m *model) clearTranscript() {
-	m.resetTerminalScreen()
-	m.terminalANSI = nil
+	m.terminalScreen.clear()
 	m.scroll = 0
 	m.status = "Terminal cleared"
 }
@@ -408,474 +394,6 @@ func withAlt(mod tea.KeyMod, data []byte) []byte {
 		return data
 	}
 	return append([]byte{0x1b}, data...)
-}
-
-func (m *model) appendTerminalData(data []byte) {
-	m.terminalANSI = append(m.terminalANSI, data...)
-	m.ensureTerminalScreen()
-	for len(m.terminalANSI) > 0 {
-		if m.terminalANSI[0] == 0x1b {
-			consumed, complete := m.consumeANSI(m.terminalANSI)
-			if !complete {
-				break
-			}
-			m.terminalANSI = m.terminalANSI[consumed:]
-			continue
-		}
-
-		var r rune
-		if m.terminalANSI[0] < utf8.RuneSelf {
-			r = rune(m.terminalANSI[0])
-			m.terminalANSI = m.terminalANSI[1:]
-		} else {
-			if !utf8.FullRune(m.terminalANSI) {
-				break
-			}
-			var size int
-			r, size = utf8.DecodeRune(m.terminalANSI)
-			m.terminalANSI = m.terminalANSI[size:]
-		}
-		switch r {
-		case '\r':
-			m.terminalCol = 0
-		case '\n':
-			m.terminalLineFeed()
-		case '\b':
-			if m.terminalCol > 0 {
-				m.terminalCol--
-			}
-		case '\t':
-			spaces := 8 - m.terminalCol%8
-			for range spaces {
-				m.putTerminalRune(' ')
-			}
-		default:
-			if unicode.IsPrint(r) {
-				m.putTerminalRune(r)
-			}
-		}
-	}
-	m.trimTranscript()
-}
-
-func (m *model) consumeANSI(data []byte) (consumed int, complete bool) {
-	if len(data) < 2 {
-		return 0, false
-	}
-	switch data[1] {
-	case '[':
-		for i := 2; i < len(data); i++ {
-			if data[i] < 0x40 || data[i] > 0x7e {
-				continue
-			}
-			params := data[2:i]
-			if data[i] == 'm' {
-				sequence := string(data[:i+1])
-				if resetsSGR(params) {
-					m.terminalSGR = sequence
-				} else {
-					m.terminalSGR += sequence
-				}
-			} else {
-				m.applyCSI(data[i], parseCSIParams(params))
-			}
-			return i + 1, true
-		}
-		return 0, false
-	case ']':
-		for i := 2; i < len(data); i++ {
-			if data[i] == '\a' {
-				return i + 1, true
-			}
-			if data[i] == 0x1b {
-				if i+1 >= len(data) {
-					return 0, false
-				}
-				if data[i+1] == '\\' {
-					return i + 2, true
-				}
-			}
-		}
-		return 0, false
-	case '7':
-		m.savedRow, m.savedCol = m.terminalRow, m.terminalCol
-		return 2, true
-	case '8':
-		m.terminalRow, m.terminalCol = m.savedRow, m.savedCol
-		m.clampTerminalCursor()
-		return 2, true
-	case 'D':
-		m.terminalLineFeed()
-		return 2, true
-	case 'E':
-		m.terminalCol = 0
-		m.terminalLineFeed()
-		return 2, true
-	case 'M':
-		m.terminalReverseIndex()
-		return 2, true
-	case 'c':
-		m.resetTerminalScreen()
-		return 2, true
-	case '(', ')', '*', '+':
-		if len(data) < 3 {
-			return 0, false
-		}
-		return 3, true
-	default:
-		return 2, true
-	}
-}
-
-func parseCSIParams(raw []byte) []int {
-	text := strings.TrimLeft(string(raw), "?<=>!")
-	if text == "" {
-		return nil
-	}
-	fields := strings.Split(text, ";")
-	params := make([]int, len(fields))
-	for i, field := range fields {
-		field = strings.SplitN(field, ":", 2)[0]
-		if field == "" {
-			continue
-		}
-		params[i], _ = strconv.Atoi(field)
-	}
-	return params
-}
-
-func csiParam(params []int, index, defaultValue int) int {
-	if index >= len(params) || params[index] == 0 {
-		return defaultValue
-	}
-	return params[index]
-}
-
-func (m *model) applyCSI(final byte, params []int) {
-	switch final {
-	case 'A':
-		m.terminalRow -= csiParam(params, 0, 1)
-	case 'B':
-		m.terminalRow += csiParam(params, 0, 1)
-	case 'C':
-		m.terminalCol += csiParam(params, 0, 1)
-	case 'D':
-		m.terminalCol -= csiParam(params, 0, 1)
-	case 'E':
-		m.terminalRow += csiParam(params, 0, 1)
-		m.terminalCol = 0
-	case 'F':
-		m.terminalRow -= csiParam(params, 0, 1)
-		m.terminalCol = 0
-	case 'G':
-		m.terminalCol = csiParam(params, 0, 1) - 1
-	case 'H', 'f':
-		m.terminalRow = csiParam(params, 0, 1) - 1
-		m.terminalCol = csiParam(params, 1, 1) - 1
-	case 'd':
-		m.terminalRow = csiParam(params, 0, 1) - 1
-	case 'J':
-		m.eraseTerminalDisplay(csiParam(params, 0, 0))
-	case 'K':
-		m.eraseTerminalLine(csiParam(params, 0, 0))
-	case 'P':
-		m.deleteTerminalChars(csiParam(params, 0, 1))
-	case '@':
-		m.insertTerminalChars(csiParam(params, 0, 1))
-	case 'X':
-		m.eraseTerminalChars(csiParam(params, 0, 1))
-	case 'L':
-		m.insertTerminalLines(csiParam(params, 0, 1))
-	case 'M':
-		m.deleteTerminalLines(csiParam(params, 0, 1))
-	case 'S':
-		m.scrollTerminalUp(csiParam(params, 0, 1))
-	case 'T':
-		m.scrollTerminalDown(csiParam(params, 0, 1))
-	case 's':
-		m.savedRow, m.savedCol = m.terminalRow, m.terminalCol
-	case 'u':
-		m.terminalRow, m.terminalCol = m.savedRow, m.savedCol
-	}
-	m.clampTerminalCursor()
-}
-
-func resetsSGR(params []byte) bool {
-	if len(params) == 0 {
-		return true
-	}
-	for _, param := range strings.Split(string(params), ";") {
-		if param == "" || param == "0" {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *model) putTerminalRune(r rune) {
-	if m.terminalCol >= m.terminalCols {
-		m.terminalCol = 0
-		m.terminalLineFeed()
-	}
-	index := m.activeTerminalLine()
-	line := []rune(m.lines[index])
-	styles := m.lineStyles[index]
-	for len(styles) < len(line) {
-		styles = append(styles, "")
-	}
-	for len(line) < m.terminalCol {
-		line = append(line, ' ')
-		styles = append(styles, m.terminalSGR)
-	}
-	if m.terminalCol < len(line) {
-		line[m.terminalCol] = r
-		styles[m.terminalCol] = m.terminalSGR
-	} else {
-		line = append(line, r)
-		styles = append(styles, m.terminalSGR)
-	}
-	m.lines[index] = string(line)
-	m.lineStyles[index] = styles
-	m.terminalCol++
-}
-
-func (m *model) activeTerminalLine() int {
-	m.ensureTerminalScreen()
-	return m.screenTop + m.terminalRow
-}
-
-func (m *model) ensureTerminalScreen() {
-	if m.terminalCols < 1 {
-		m.terminalCols = 1
-	}
-	if m.terminalRows < 1 {
-		m.terminalRows = 1
-	}
-	needed := m.screenTop + m.terminalRows
-	for len(m.lines) < needed {
-		m.lines = append(m.lines, "")
-	}
-	for len(m.lineStyles) < len(m.lines) {
-		m.lineStyles = append(m.lineStyles, nil)
-	}
-}
-
-func (m *model) resizeTerminalScreen(cols, rows int) {
-	cols, rows = max(1, cols), max(1, rows)
-	absoluteCursor := m.screenTop + m.terminalRow
-	m.terminalCols, m.terminalRows = cols, rows
-	m.screenTop = max(0, len(m.lines)-rows)
-	m.terminalRow = absoluteCursor - m.screenTop
-	m.clampTerminalCursor()
-	m.ensureTerminalScreen()
-}
-
-func (m *model) clampTerminalCursor() {
-	m.terminalRow = min(max(0, m.terminalRow), max(0, m.terminalRows-1))
-	m.terminalCol = min(max(0, m.terminalCol), max(0, m.terminalCols-1))
-}
-
-func (m *model) terminalLineFeed() {
-	if m.terminalRow < m.terminalRows-1 {
-		m.terminalRow++
-		m.ensureTerminalScreen()
-		return
-	}
-	m.screenTop++
-	m.ensureTerminalScreen()
-}
-
-func (m *model) terminalReverseIndex() {
-	if m.terminalRow > 0 {
-		m.terminalRow--
-		return
-	}
-	m.ensureTerminalScreen()
-	index := m.screenTop
-	m.lines = append(m.lines[:index], append([]string{""}, m.lines[index:]...)...)
-	m.lineStyles = append(m.lineStyles[:index], append([][]string{nil}, m.lineStyles[index:]...)...)
-	bottom := m.screenTop + m.terminalRows
-	m.lines = append(m.lines[:bottom], m.lines[bottom+1:]...)
-	m.lineStyles = append(m.lineStyles[:bottom], m.lineStyles[bottom+1:]...)
-}
-
-func (m *model) resetTerminalScreen() {
-	m.lines = make([]string, max(1, m.terminalRows))
-	m.lineStyles = make([][]string, len(m.lines))
-	m.screenTop, m.terminalRow, m.terminalCol = 0, 0, 0
-	m.savedRow, m.savedCol = 0, 0
-	m.terminalSGR = ""
-}
-
-func (m *model) eraseTerminalDisplay(mode int) {
-	m.ensureTerminalScreen()
-	switch mode {
-	case 0:
-		m.eraseTerminalLine(0)
-		for row := m.terminalRow + 1; row < m.terminalRows; row++ {
-			m.clearTerminalRow(row)
-		}
-	case 1:
-		for row := 0; row < m.terminalRow; row++ {
-			m.clearTerminalRow(row)
-		}
-		m.eraseTerminalLine(1)
-	case 2:
-		for row := range m.terminalRows {
-			m.clearTerminalRow(row)
-		}
-	case 3:
-		m.lines = append([]string(nil), m.lines[m.screenTop:]...)
-		m.lineStyles = append([][]string(nil), m.lineStyles[m.screenTop:]...)
-		m.screenTop = 0
-	}
-}
-
-func (m *model) eraseTerminalLine(mode int) {
-	index := m.activeTerminalLine()
-	line := []rune(m.lines[index])
-	styles := m.lineStyles[index]
-	for len(styles) < len(line) {
-		styles = append(styles, "")
-	}
-	switch mode {
-	case 0:
-		if m.terminalCol < len(line) {
-			line = line[:m.terminalCol]
-			styles = styles[:min(m.terminalCol, len(styles))]
-		}
-	case 1:
-		end := min(m.terminalCol+1, len(line))
-		for i := 0; i < end; i++ {
-			line[i] = ' '
-			if i < len(styles) {
-				styles[i] = ""
-			}
-		}
-	case 2:
-		line, styles = nil, nil
-	}
-	m.lines[index], m.lineStyles[index] = string(line), styles
-}
-
-func (m *model) deleteTerminalChars(count int) {
-	index := m.activeTerminalLine()
-	line := []rune(m.lines[index])
-	if m.terminalCol >= len(line) {
-		return
-	}
-	end := min(len(line), m.terminalCol+count)
-	line = append(line[:m.terminalCol], line[end:]...)
-	styles := m.lineStyles[index]
-	if m.terminalCol < len(styles) {
-		styleEnd := min(len(styles), end)
-		styles = append(styles[:m.terminalCol], styles[styleEnd:]...)
-	}
-	m.lines[index], m.lineStyles[index] = string(line), styles
-}
-
-func (m *model) insertTerminalChars(count int) {
-	index := m.activeTerminalLine()
-	line := []rune(m.lines[index])
-	styles := m.lineStyles[index]
-	for len(styles) < len(line) {
-		styles = append(styles, "")
-	}
-	for len(line) < m.terminalCol {
-		line = append(line, ' ')
-		styles = append(styles, "")
-	}
-	blanks := make([]rune, count)
-	for i := range blanks {
-		blanks[i] = ' '
-	}
-	line = append(line[:m.terminalCol], append(blanks, line[m.terminalCol:]...)...)
-	styles = append(styles[:m.terminalCol], append(make([]string, count), styles[m.terminalCol:]...)...)
-	if len(line) > m.terminalCols {
-		line = line[:m.terminalCols]
-		styles = styles[:min(len(styles), m.terminalCols)]
-	}
-	m.lines[index], m.lineStyles[index] = string(line), styles
-}
-
-func (m *model) eraseTerminalChars(count int) {
-	index := m.activeTerminalLine()
-	line := []rune(m.lines[index])
-	styles := m.lineStyles[index]
-	for len(styles) < len(line) {
-		styles = append(styles, "")
-	}
-	for len(line) < min(m.terminalCols, m.terminalCol+count) {
-		line = append(line, ' ')
-		styles = append(styles, "")
-	}
-	for i := m.terminalCol; i < min(len(line), m.terminalCol+count); i++ {
-		line[i] = ' '
-		styles[i] = ""
-	}
-	m.lines[index], m.lineStyles[index] = string(line), styles
-}
-
-func (m *model) insertTerminalLines(count int) {
-	m.ensureTerminalScreen()
-	count = min(count, m.terminalRows-m.terminalRow)
-	start := m.screenTop + m.terminalRow
-	bottom := m.screenTop + m.terminalRows
-	for range count {
-		m.lines = append(m.lines[:start], append([]string{""}, m.lines[start:]...)...)
-		m.lineStyles = append(m.lineStyles[:start], append([][]string{nil}, m.lineStyles[start:]...)...)
-		m.lines = append(m.lines[:bottom], m.lines[bottom+1:]...)
-		m.lineStyles = append(m.lineStyles[:bottom], m.lineStyles[bottom+1:]...)
-	}
-}
-
-func (m *model) deleteTerminalLines(count int) {
-	m.ensureTerminalScreen()
-	count = min(count, m.terminalRows-m.terminalRow)
-	start := m.screenTop + m.terminalRow
-	bottom := m.screenTop + m.terminalRows
-	for range count {
-		m.lines = append(m.lines[:start], m.lines[start+1:]...)
-		m.lineStyles = append(m.lineStyles[:start], m.lineStyles[start+1:]...)
-		m.lines = append(m.lines[:bottom-1], append([]string{""}, m.lines[bottom-1:]...)...)
-		m.lineStyles = append(m.lineStyles[:bottom-1], append([][]string{nil}, m.lineStyles[bottom-1:]...)...)
-	}
-}
-
-func (m *model) scrollTerminalUp(count int) {
-	row := m.terminalRow
-	m.terminalRow = m.terminalRows - 1
-	for range min(count, m.terminalRows) {
-		m.terminalLineFeed()
-	}
-	m.terminalRow = row
-}
-
-func (m *model) scrollTerminalDown(count int) {
-	row := m.terminalRow
-	m.terminalRow = 0
-	for range min(count, m.terminalRows) {
-		m.terminalReverseIndex()
-	}
-	m.terminalRow = row
-}
-
-func (m *model) clearTerminalRow(row int) {
-	index := m.screenTop + row
-	m.lines[index], m.lineStyles[index] = "", nil
-}
-
-func (m *model) trimTranscript() {
-	if len(m.lines) > maxTranscriptLines {
-		start := len(m.lines) - maxTranscriptLines
-		m.lines = append([]string(nil), m.lines[start:]...)
-		if start < len(m.lineStyles) {
-			m.lineStyles = append([][]string(nil), m.lineStyles[start:]...)
-		} else {
-			m.lineStyles = nil
-		}
-		m.screenTop = max(0, m.screenTop-start)
-	}
 }
 
 func (m *model) View() tea.View {
@@ -1085,92 +603,11 @@ func (m *model) transcriptWidth() int {
 func (m *model) transcriptHeight() int { return max(1, max(12, m.height)-5) }
 
 func (m *model) renderTranscript(width, height int) string {
-	visual, _, _ := m.terminalVisual(width)
-	end := len(visual) - m.scroll
-	if end < 0 {
-		end = 0
-	}
-	start := max(0, end-height)
-	visible := append([]string(nil), visual[start:end]...)
-	for len(visible) < height {
-		visible = append(visible, " ")
-	}
-	return strings.Join(visible, "\n")
-}
-
-func (m *model) visualLines(width int) []string {
-	visual, _, _ := m.terminalVisual(width)
-	return visual
-}
-
-func (m *model) terminalVisual(width int) (visual []string, cursorX, cursorLine int) {
-	cursorLine = -1
-	activeLine := m.screenTop + m.terminalRow
-	for i := range m.lines {
-		line := m.renderTerminalLine(i)
-		wrapped := ansi.Hardwrap(line, width, false)
-		wrappedLines := strings.Split(wrapped, "\n")
-		if i == activeLine {
-			plain := []rune(m.lines[i])
-			column := min(m.terminalCol, len(plain))
-			prefixLines := strings.Split(ansi.Hardwrap(string(plain[:column]), width, false), "\n")
-			cursorY := len(prefixLines) - 1
-			cursorX = ansi.StringWidth(prefixLines[cursorY])
-			if cursorX >= width {
-				cursorX = 0
-				cursorY++
-			}
-			for len(wrappedLines) <= cursorY {
-				wrappedLines = append(wrappedLines, "")
-			}
-			cursorLine = len(visual) + cursorY
-		}
-		visual = append(visual, wrappedLines...)
-	}
-	return visual, cursorX, cursorLine
+	return m.terminalScreen.render(width, height, m.scroll)
 }
 
 func (m *model) terminalCursorPosition(workbenchWidth, bodyHeight int) (x, y int, ok bool) {
-	width := max(1, workbenchWidth-4)
-	height := max(1, bodyHeight-4)
-	visual, cursorX, cursorLine := m.terminalVisual(width)
-	if cursorLine < 0 {
-		return 0, 0, false
-	}
-	end := max(0, len(visual)-m.scroll)
-	start := max(0, end-height)
-	if cursorLine < start || cursorLine >= end {
-		return 0, 0, false
-	}
-	return cursorX, cursorLine - start, true
-}
-
-func (m *model) renderTerminalLine(index int) string {
-	if index >= len(m.lineStyles) || len(m.lineStyles[index]) == 0 {
-		return m.lines[index]
-	}
-	runes := []rune(m.lines[index])
-	styles := m.lineStyles[index]
-	var rendered strings.Builder
-	active := ""
-	for i, r := range runes {
-		style := ""
-		if i < len(styles) {
-			style = styles[i]
-		}
-		if style != active {
-			if active != "" {
-				rendered.WriteString("\x1b[0m")
-			}
-			rendered.WriteString(style)
-			active = style
-		}
-		rendered.WriteRune(r)
-	}
-	if active != "" {
-		rendered.WriteString("\x1b[0m")
-	}
-	return rendered.String()
+	return m.terminalScreen.cursorPosition(max(1, workbenchWidth-4), max(1, bodyHeight-4), m.scroll)
 }
 
 func (m *model) renderPalettePopup(width int) string {
