@@ -63,10 +63,6 @@ type configurationAppliedMsg struct {
 	err    error
 }
 
-type configurableEndpoint interface {
-	Configure(context.Context, middleware.ConnectionConfig) error
-}
-
 func connectionFrame(cfg Config) (dataBits int, parity, stopBits string) {
 	dataBits, parity, stopBits = 8, "none", "1"
 	if fields := strings.Split(cfg.Frame, ","); len(fields) == 3 {
@@ -107,7 +103,7 @@ func (m *model) currentConnectionConfig() middleware.ConnectionConfig {
 }
 
 func (m *model) openConfiguration(mode configurationMode) tea.Cmd {
-	if _, ok := m.endpoint.(configurableEndpoint); !ok {
+	if _, ok := m.endpoint.(middleware.ConfigurableEndpoint); !ok {
 		m.status = "This session does not support runtime configuration"
 		return nil
 	}
@@ -359,7 +355,7 @@ func (m *model) handleConfigurationClick(msg configurationClickMsg) tea.Cmd {
 }
 
 func (m *model) applyConfiguration() tea.Cmd {
-	configurable, ok := m.endpoint.(configurableEndpoint)
+	configurable, ok := m.endpoint.(middleware.ConfigurableEndpoint)
 	if !ok {
 		err := errors.New("this session does not support runtime configuration")
 		m.configuration.applying = false
