@@ -26,6 +26,7 @@ import (
 	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/ZhiWei-Ou/xserial/internal/mcpdaemon"
 	"github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/ZhiWei-Ou/xserial/internal/sessionmcp"
 	"github.com/ZhiWei-Ou/xserial/internal/transfer"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -39,7 +40,9 @@ func TestMain(m *testing.M) {
 		publication, err := mcpdaemon.Publish(ctx, mcpdaemon.Options{StateDir: os.Args[2]}, debug)
 		if err == nil {
 			ready := make(chan middleware.Endpoint, 1)
-			err = middleware.New(middleware.Config{Port: demo.NewPort(), Debug: debug, Connection: middleware.ConnectionConfig{PortName: "child-terminal", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, Frontend: mcpFrontend{ready}}).Run(ctx)
+			cfg := middleware.Config{Port: demo.NewPort(), Connection: middleware.ConnectionConfig{PortName: "child-terminal", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, Frontend: mcpFrontend{ready}}
+			sessionmcp.Wire(&cfg, debug)
+			err = middleware.New(cfg).Run(ctx)
 			err = errors.Join(err, publication.Close())
 		}
 		stop()
@@ -122,7 +125,9 @@ func testTerminal(t *testing.T, dir string) (*debugsession.Session, middleware.E
 	ready := make(chan middleware.Endpoint, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- middleware.New(middleware.Config{Port: demo.NewPort(), Debug: debug, Connection: middleware.ConnectionConfig{PortName: "demo", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, Frontend: mcpFrontend{ready}}).Run(ctx)
+		cfg := middleware.Config{Port: demo.NewPort(), Connection: middleware.ConnectionConfig{PortName: "demo", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, Frontend: mcpFrontend{ready}}
+		sessionmcp.Wire(&cfg, debug)
+		done <- middleware.New(cfg).Run(ctx)
 	}()
 	e := <-ready
 	t.Cleanup(func() {
@@ -658,7 +663,7 @@ func TestMCPEndToEndYMODEMClosedLoopAndDetach(t *testing.T) {
 	ready := make(chan middleware.Endpoint, 1)
 	termDone := make(chan error, 1)
 	go func() {
-		termDone <- middleware.New(middleware.Config{
+		cfg := middleware.Config{
 			Port: pipePort{Conn: sessionConn1},
 			Reconnect: func() (middleware.SerialPort, error) {
 				reconnectMu.Lock()
@@ -670,10 +675,11 @@ func TestMCPEndToEndYMODEMClosedLoopAndDetach(t *testing.T) {
 				return pipePort{Conn: sessionConn2}, nil
 			},
 			ReconnectInterval: 10 * time.Millisecond,
-			Debug:             debug,
 			Connection:        middleware.ConnectionConfig{PortName: "pipe-ymodem", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"},
 			Frontend:          mcpFrontend{ready},
-		}).Run(termCtx)
+		}
+		sessionmcp.Wire(&cfg, debug)
+		termDone <- middleware.New(cfg).Run(termCtx)
 	}()
 	<-ready
 	t.Cleanup(func() {

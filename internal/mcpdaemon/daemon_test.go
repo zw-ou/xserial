@@ -18,6 +18,7 @@ import (
 	"github.com/ZhiWei-Ou/xserial/internal/demo"
 	"github.com/ZhiWei-Ou/xserial/internal/mcpserver"
 	"github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/ZhiWei-Ou/xserial/internal/sessionmcp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -63,7 +64,9 @@ func startTerminal(t *testing.T, opts Options, name string) terminalFixture {
 	ready := make(chan middleware.Endpoint, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- middleware.New(middleware.Config{Port: demo.NewPort(), Connection: middleware.ConnectionConfig{PortName: name, BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, Debug: debug, Frontend: testFrontend{ready}}).Run(ctx)
+		cfg := middleware.Config{Port: demo.NewPort(), Connection: middleware.ConnectionConfig{PortName: name, BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, Frontend: testFrontend{ready}}
+		sessionmcp.Wire(&cfg, debug)
+		done <- middleware.New(cfg).Run(ctx)
 	}()
 	endpoint := <-ready
 	var once sync.Once

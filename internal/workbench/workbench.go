@@ -4,10 +4,10 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"context"
 	"errors"
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
 	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
 	"github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"io"
+	"time"
 )
 
 const (
@@ -17,6 +17,10 @@ const (
 	maxInputChars   = 16384
 )
 
+type MarkRecorder interface {
+	AppendMark(at time.Time, data []byte, note string) error
+}
+
 type Config struct {
 	Input         io.Reader
 	Output        io.Writer
@@ -24,7 +28,7 @@ type Config struct {
 	FavoritesPath string
 	Favorites     []Favorite
 	Framing       hexdata.FrameConfig
-	Recorder      *capture.Writer
+	Recorder      MarkRecorder
 }
 
 type Frontend struct{ cfg Config }

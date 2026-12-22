@@ -7,17 +7,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ZhiWei-Ou/xserial/internal/capture"
 	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
 	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/ZhiWei-Ou/xserial/internal/linetime"
 	"github.com/ZhiWei-Ou/xserial/internal/logging"
 	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/ZhiWei-Ou/xserial/internal/rawui"
+	"github.com/ZhiWei-Ou/xserial/internal/serialcfg"
 	"github.com/ZhiWei-Ou/xserial/internal/serialport"
+	"github.com/ZhiWei-Ou/xserial/internal/sessionmcp"
 	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	serialtui "github.com/ZhiWei-Ou/xserial/internal/tui"
 	"github.com/ZhiWei-Ou/xserial/internal/workbench"
@@ -56,7 +58,7 @@ type connFlags struct {
 }
 
 const (
-	defaultConnBaud          = 115200
+	defaultConnBaud          = serialcfg.DefaultBaudRate
 	defaultReceiveTimeFormat = "15:04:05.000"
 )
 
@@ -80,71 +82,45 @@ func bindConnFlags(cmd *cobra.Command, flags *connFlags) {
 }
 
 func parseConnOptions(args []string, logPath string, showTime, useTUI bool) (connOptions, error) {
+	cfg := serialcfg.Config{
+		PortName: args[0],
+		BaudRate: defaultConnBaud,
+		DataBits: serialcfg.DefaultDataBits,
+		Parity:   serialcfg.DefaultParity,
+		StopBits: serialcfg.DefaultStopBits,
+	}
+	if len(args) > 1 {
+		parsed, err := serialcfg.ParseSpec(args[1])
+		if err != nil {
+			return connOptions{}, err
+		}
+		parsed.PortName = args[0]
+		cfg = parsed
+	}
+
 	opts := connOptions{
-		port:     args[0],
-		baud:     defaultConnBaud,
-		dataBits: 8,
-		parity:   "none",
-		stopBits: "1",
+		port:     cfg.PortName,
+		baud:     cfg.BaudRate,
+		dataBits: cfg.DataBits,
+		parity:   cfg.Parity,
+		stopBits: cfg.StopBits,
 		logPath:  logPath,
 		tui:      useTUI,
 	}
-
 	if showTime {
 		opts.timeFormat = defaultReceiveTimeFormat
 	}
-
-	if len(args) == 1 {
-		return opts, nil
-	}
-
-	cfg := args[1]
-	fields := strings.Split(cfg, ",")
-	if len(fields) > 4 {
-		return connOptions{}, fmt.Errorf("invalid serial cfg %q: want baud[,data-bits[,parity[,stop-bits]]]", cfg)
-	}
-
-	if len(fields) >= 1 {
-		baud, err := strconv.Atoi(strings.TrimSpace(fields[0]))
-		if err != nil || baud <= 0 {
-			return connOptions{}, fmt.Errorf("invalid baud rate %q", fields[0])
-		}
-		opts.baud = baud
-	}
-
-	if len(fields) >= 2 {
-		dataBits, err := strconv.Atoi(strings.TrimSpace(fields[1]))
-		if err != nil || dataBits <= 0 {
-			return connOptions{}, fmt.Errorf("invalid data bits %q", fields[1])
-		}
-		opts.dataBits = dataBits
-	}
-
-	if len(fields) >= 3 {
-		switch strings.ToUpper(strings.TrimSpace(fields[2])) {
-		case "N":
-			opts.parity = "none"
-		case "O":
-			opts.parity = "odd"
-		case "E":
-			opts.parity = "even"
-		case "M":
-			opts.parity = "mark"
-		case "S":
-			opts.parity = "space"
-		default:
-			return connOptions{}, fmt.Errorf("invalid parity %q: want N, O, E, M, or S", fields[2])
-		}
-	}
-
-	if len(fields) >= 4 {
-		opts.stopBits = strings.TrimSpace(fields[3])
-		if opts.stopBits != "1" && opts.stopBits != "1.5" && opts.stopBits != "2" {
-			return connOptions{}, fmt.Errorf("invalid stop bits %q: want 1, 1.5, or 2", fields[3])
-		}
-	}
-
 	return opts, nil
+}
+
+func (o connOptions) connectionConfig() session.ConnectionConfig {
+	return session.ConnectionConfig{
+		PortName: o.port,
+		BaudRate: o.baud,
+		DataBits: o.dataBits,
+		Parity:   o.parity,
+		StopBits: o.stopBits,
+	}
 }
 
 func runConn(ctx context.Context, opts connOptions) (runErr error) {
@@ -156,36 +132,25 @@ func runConn(ctx context.Context, opts connOptions) (runErr error) {
 			return err
 		}
 	}
-	debug := debugsession.New(debugsession.Connection{})
+
+	meter := &session.TrafficMeter{}
 	var statusBar *rawui.StatusBar
-	var localOutput io.Writer = os.Stderr
-	var deviceOutput io.Writer = os.Stdout
+	localOutput, deviceOutput := io.Writer(os.Stderr), io.Writer(os.Stdout)
 	if !opts.tui && !opts.workbench {
-		statusBar = rawui.NewStatusBar(os.Stdout, os.Stderr, debug.Traffic)
+		statusBar = rawui.NewStatusBar(os.Stdout, os.Stderr, meter.Traffic)
 		localOutput, deviceOutput = statusBar.Local, statusBar.Output
 	}
 	logger := logging.New(localOutput)
-	connectionConfig := session.ConnectionConfig{
-		PortName: opts.port,
-		BaudRate: opts.baud,
-		DataBits: opts.dataBits,
-		Parity:   opts.parity,
-		StopBits: opts.stopBits,
-	}
-	openConnection := func(cfg session.ConnectionConfig) (session.SerialPort, error) {
-		return serialport.Open(cfg.PortName, serialport.Config{
-			BaudRate: cfg.BaudRate,
-			DataBits: cfg.DataBits,
-			Parity:   cfg.Parity,
-			StopBits: cfg.StopBits,
-		})
-	}
+
+	connectionConfig := opts.connectionConfig()
+	openConnection := buildPortOpener()
 	openPort := func() (session.SerialPort, error) { return openConnection(connectionConfig) }
 	port, err := openPort()
 	if err != nil {
 		return fmt.Errorf("open serial port %q: %w", opts.port, err)
 	}
-	recordFile, recorder, err := openRecording(opts.recordPath, connectionConfig)
+
+	recordFile, recorder, journal, portWrapper, err := openCaptureJournal(opts.recordPath, connectionConfig)
 	if err != nil {
 		_ = port.Close()
 		return err
@@ -194,30 +159,101 @@ func runConn(ctx context.Context, opts connOptions) (runErr error) {
 		defer func() { runErr = errors.Join(runErr, recordFile.Close()) }()
 	}
 
-	receiveLog, err := openReceiveLog(opts.logPath)
+	receiveLogFile, receiveLog, err := openFormattedReceiveLog(opts.logPath, opts.timeFormat)
 	if err != nil {
 		_ = port.Close()
 		return err
 	}
-	if receiveLog != nil {
-		defer receiveLog.Close()
+	if receiveLogFile != nil {
+		defer receiveLogFile.Close()
 	}
 
-	var frontend session.Frontend
-	sessionLogger := logger
-	if opts.workbench {
-		sessionLogger = nil
-		frontend = workbench.New(workbench.Config{
-			Input: os.Stdin, Output: os.Stdout, Connection: connectionConfig,
-			FavoritesPath: opts.favoritesPath, Favorites: favorites,
-			Framing:  opts.framing,
-			Recorder: recorder,
+	frontend := buildFrontend(opts, connectionConfig, favorites, deviceOutput, logger, statusBar, recorder)
+
+	debug := debugsession.New(debugsession.Connection{})
+	publication, publishErr := publishTerminal(ctx, opts.stateDir, debug)
+	if publishErr != nil {
+		logger.Warn("mcp.publish_failed", "error", publishErr)
+	}
+	defer func() { runErr = errors.Join(runErr, closePublication(publication)) }()
+
+	sessionCfg := session.Config{
+		Connection:        connectionConfig,
+		Port:              port,
+		Reconnect:         openPort,
+		ReconnectInterval: time.Second,
+		OpenConnection:    openConnection,
+		Frontend:          frontend,
+		Observers:         []session.PortObserver{meter},
+		PortWrapper:       portWrapper,
+		Journal:           journal,
+		ReceiveLog:        receiveLog,
+		Logger:            nil,
+	}
+	sessionmcp.Wire(&sessionCfg, debug)
+	return session.New(sessionCfg).Run(ctx)
+}
+
+func buildPortOpener() func(session.ConnectionConfig) (session.SerialPort, error) {
+	return func(cfg session.ConnectionConfig) (session.SerialPort, error) {
+		return serialport.Open(cfg.PortName, serialport.Config{
+			BaudRate: cfg.BaudRate,
+			DataBits: cfg.DataBits,
+			Parity:   cfg.Parity,
+			StopBits: cfg.StopBits,
 		})
-	} else if opts.tui {
-		// The TUI renders transfer status itself; background stderr writes would
-		// corrupt Bubble Tea's alternate-screen output.
-		sessionLogger = nil
-		frontend = serialtui.New(serialtui.Config{
+	}
+}
+
+func openCaptureJournal(path string, cfg session.ConnectionConfig) (*os.File, *capture.Writer, session.Journal, func(session.SerialPort) session.SerialPort, error) {
+	file, recorder, err := openRecording(path, cfg)
+	if err != nil || recorder == nil {
+		return file, recorder, nil, nil, err
+	}
+	portWrapper := func(port session.SerialPort) session.SerialPort {
+		return &capture.Port{ReadWriteCloser: port, Recorder: recorder}
+	}
+	return file, recorder, captureJournal{writer: recorder}, portWrapper, nil
+}
+
+func openFormattedReceiveLog(path, timeFormat string) (io.Closer, io.Writer, error) {
+	file, err := openReceiveLog(path)
+	if err != nil || file == nil {
+		return nil, nil, err
+	}
+	var dst io.Writer = file
+	if timeFormat != "" {
+		dst = linetime.NewWriter(dst, timeFormat)
+	}
+	return file, dst, nil
+}
+
+func buildFrontend(
+	opts connOptions,
+	cfg session.ConnectionConfig,
+	favorites []workbench.Favorite,
+	deviceOutput io.Writer,
+	logger *logging.Logger,
+	statusBar *rawui.StatusBar,
+	recorder *capture.Writer,
+) session.Frontend {
+	if opts.workbench {
+		var markRecorder workbench.MarkRecorder
+		if recorder != nil {
+			markRecorder = recorder
+		}
+		return workbench.New(workbench.Config{
+			Input:         os.Stdin,
+			Output:        os.Stdout,
+			Connection:    cfg,
+			FavoritesPath: opts.favoritesPath,
+			Favorites:     favorites,
+			Framing:       opts.framing,
+			Recorder:      markRecorder,
+		})
+	}
+	if opts.tui {
+		return serialtui.New(serialtui.Config{
 			Input:      os.Stdin,
 			Output:     os.Stdout,
 			TimeFormat: opts.timeFormat,
@@ -226,51 +262,61 @@ func runConn(ctx context.Context, opts connOptions) (runErr error) {
 			DataBits:   opts.dataBits,
 			Parity:     opts.parity,
 			StopBits:   opts.stopBits,
-			ListPorts: func() ([]serialtui.PortOption, error) {
-				ports, err := serialport.List(false)
-				if err != nil {
-					return nil, err
-				}
-				options := make([]serialtui.PortOption, 0, len(ports))
-				for _, port := range ports {
-					detail := strings.TrimSpace(strings.TrimPrefix(serialport.FormatInfo(port), port.Name))
-					options = append(options, serialtui.PortOption{Name: port.Name, Detail: detail})
-				}
-				return options, nil
-			},
-		})
-	} else {
-		frontend = rawui.New(rawui.Config{
-			Connection:    connectionConfig,
-			Terminal:      terminal.NewOSTerminal(os.Stdin),
-			Hexdump:       opts.hexdump,
-			ChopLongLines: opts.chopLongLines,
-			Input:         os.Stdin,
-			Output:        deviceOutput,
-			StatusBar:     statusBar,
-			Local:         logger,
-			TimeFormat:    opts.timeFormat,
+			ListPorts:  listTUIPorts,
 		})
 	}
-
-	publication, publishErr := publishTerminal(ctx, opts.stateDir, debug)
-	if publishErr != nil {
-		logger.Warn("mcp.publish_failed", "error", publishErr)
-	}
-	defer func() { runErr = errors.Join(runErr, closePublication(publication)) }()
-	s := session.New(session.Config{
-		Connection: connectionConfig, Debug: debug,
-		Port:              port,
-		Reconnect:         openPort,
-		ReconnectInterval: time.Second,
-		OpenConnection:    openConnection,
-		Frontend:          frontend,
-		ReceiveLog:        receiveLog,
-		ReceiveTimeFormat: opts.timeFormat,
-		Logger:            sessionLogger,
-		Recorder:          recorder,
+	return rawui.New(rawui.Config{
+		Connection:    cfg,
+		Terminal:      terminal.NewOSTerminal(os.Stdin),
+		Hexdump:       opts.hexdump,
+		ChopLongLines: opts.chopLongLines,
+		Input:         os.Stdin,
+		Output:        deviceOutput,
+		StatusBar:     statusBar,
+		Local:         logger,
+		Logger:        logger,
+		TimeFormat:    opts.timeFormat,
 	})
-	return s.Run(ctx)
+}
+
+func listTUIPorts() ([]serialtui.PortOption, error) {
+	ports, err := serialport.List(false)
+	if err != nil {
+		return nil, err
+	}
+	options := make([]serialtui.PortOption, 0, len(ports))
+	for _, port := range ports {
+		detail := strings.TrimSpace(strings.TrimPrefix(serialport.FormatInfo(port), port.Name))
+		options = append(options, serialtui.PortOption{Name: port.Name, Detail: detail})
+	}
+	return options, nil
+}
+
+type captureJournal struct {
+	writer *capture.Writer
+}
+
+func (j captureJournal) RecordLifecycle(kind string, err error, note string) error {
+	record := capture.Record{Kind: kind, Note: note}
+	if err != nil {
+		record.Error = err.Error()
+	}
+	_, recordErr := j.writer.Append(record)
+	return recordErr
+}
+
+func (j captureJournal) RecordTXStart(source string, data []byte) (uint64, error) {
+	return j.writer.Append(capture.Record{Kind: "tx_request", Data: data, Note: source})
+}
+
+func (j captureJournal) RecordTXDone(requestID uint64, err error) error {
+	record := capture.Record{Kind: "tx_complete", Request: requestID}
+	if err != nil {
+		record.Kind = "tx_failed"
+		record.Error = err.Error()
+	}
+	_, recordErr := j.writer.Append(record)
+	return recordErr
 }
 
 func openRecording(path string, cfg session.ConnectionConfig) (*os.File, *capture.Writer, error) {

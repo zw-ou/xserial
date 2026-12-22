@@ -86,6 +86,11 @@ func (w *Writer) Append(record Record) (uint64, error) {
 	return record.Seq, nil
 }
 
+func (w *Writer) AppendMark(at time.Time, data []byte, note string) error {
+	_, err := w.Append(Record{Kind: "mark", At: at, Data: data, Note: note})
+	return err
+}
+
 func (w *Writer) Err() error {
 	if w == nil {
 		return nil

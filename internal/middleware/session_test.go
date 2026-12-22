@@ -457,6 +457,105 @@ func TestYMODEMDownloadShowsDeviceTextThatEndedTheTransfer(t *testing.T) {
 	}
 }
 
+type nakOnceConn struct {
+	net.Conn
+	mu        sync.Mutex
+	corrupt   bool
+	corrupted bool
+	skipped   int
+}
+
+func (c *nakOnceConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	if len(p) == 2 && p[0] == 0x06 && p[1] == 'C' && !c.corrupted {
+		c.corrupt = true
+		c.skipped = 0
+	}
+	c.mu.Unlock()
+	return c.Conn.Write(p)
+}
+
+func (c *nakOnceConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.mu.Lock()
+		if c.corrupt && !c.corrupted {
+			if c.skipped+n > 3 {
+				idx := max(0, 3-c.skipped)
+				p[idx] ^= 0xff
+				c.corrupt = false
+				c.corrupted = true
+			} else {
+				c.skipped += n
+			}
+		}
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func TestYMODEMUploadWithFrameRetriesCompletesWhenFrontendIgnoresRetry(t *testing.T) {
+	srcDir := t.TempDir()
+	dstDir := t.TempDir()
+	source := filepath.Join(srcDir, "firmware.bin")
+	want := bytes.Repeat([]byte("retry-frame-"), 100)
+	if err := os.WriteFile(source, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionConn, devicePort := net.Pipe()
+	defer devicePort.Close()
+	receiveErr := make(chan error, 1)
+	go func() {
+		_, _, err := transfer.ReceiveYMODEMFile(context.Background(), dstDir, &nakOnceConn{Conn: devicePort}, nil, nil)
+		receiveErr <- err
+	}()
+
+	var seenRetry atomic.Bool
+	var finished YMODEMFinished
+	frontend := frontendFunc(func(ctx context.Context, endpoint Endpoint) error {
+		if err := endpoint.StartYMODEMUpload(ctx, source); err != nil {
+			return err
+		}
+		for event := range endpoint.Events() {
+			switch event := event.(type) {
+			case YMODEMFrameRetry:
+				// Intentionally ignore YMODEMFrameRetry (no Acknowledge method).
+				seenRetry.Store(true)
+			case YMODEMFinished:
+				finished = event
+				endpoint.Quit()
+				return nil
+			}
+		}
+		return errors.New("events closed before YMODEMFinished")
+	})
+
+	var logs bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := New(Config{
+		Port:     ymodemTestPort{Conn: sessionConn},
+		Frontend: frontend,
+		Logger:   logging.New(&logs),
+	}).Run(ctx); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if err := <-receiveErr; err != nil {
+		t.Fatalf("device receive error = %v", err)
+	}
+	if !seenRetry.Load() || finished.Err != nil || finished.RetriedFrames != 1 {
+		t.Fatalf("seenRetry=%v finished=%+v", seenRetry.Load(), finished)
+	}
+	if !strings.Contains(logs.String(), "transfer.ymodem_frame_retry") {
+		t.Fatalf("expected retry log when Logger is set, got %q", logs.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dstDir, "firmware.bin"))
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("received file mismatch: err=%v len=%d", err, len(got))
+	}
+}
+
 type ymodemTestPort struct {
 	net.Conn
 }

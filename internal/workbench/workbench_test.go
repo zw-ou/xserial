@@ -197,3 +197,48 @@ func TestCanceledCommandDoesNotWrite(t *testing.T) {
 		t.Fatal("write continued after cancellation")
 	}
 }
+
+type fakeMarkRecorder struct {
+	marks []struct {
+		at   time.Time
+		data []byte
+		note string
+	}
+	err error
+}
+
+func (r *fakeMarkRecorder) AppendMark(at time.Time, data []byte, note string) error {
+	if r.err != nil {
+		return r.err
+	}
+	r.marks = append(r.marks, struct {
+		at   time.Time
+		data []byte
+		note string
+	}{at: at, data: append([]byte(nil), data...), note: note})
+	return nil
+}
+
+func TestMarkTrafficUsesMarkRecorderInterface(t *testing.T) {
+	rec := &fakeMarkRecorder{}
+	m, _ := testModel()
+	m.cfg.Recorder = rec
+	ts := time.Unix(1700000000, 0)
+	m.appendTraffic(trafficEntry{Direction: "RX", At: ts, Data: []byte{0xDE, 0xAD}})
+	m.action("mark")
+	if m.modal != "mark" {
+		t.Fatalf("modal = %q, want mark", m.modal)
+	}
+	key(m, 'b', "boot")
+	cmd := key(m, tea.KeyEnter, "")
+	if cmd == nil {
+		t.Fatal("no mark command returned")
+	}
+	m.Update(cmd())
+	if len(rec.marks) != 1 || rec.marks[0].note != "boot" || !bytes.Equal(rec.marks[0].data, []byte{0xDE, 0xAD}) {
+		t.Fatalf("marks = %+v", rec.marks)
+	}
+	if m.entries[0].Note != "boot" {
+		t.Fatalf("entry note = %q, want boot", m.entries[0].Note)
+	}
+}

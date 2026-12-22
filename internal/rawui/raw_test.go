@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/ZhiWei-Ou/xserial/internal/logging"
 	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
 )
 
@@ -353,5 +355,39 @@ func TestRawFrontendDisplaysConciseYMODEMResult(t *testing.T) {
 	want := "✓ Sent README.md  ·  6.8 KiB  ·  CRC32 1234abcd  ·  2 retries\r\n"
 	if got := local.String(); got != want {
 		t.Fatalf("local output = %q, want %q", got, want)
+	}
+}
+
+func TestRawFrontendLogsYMODEMFrameRetryWithoutBlocking(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	endpoint := &fakeEndpoint{events: make(chan session.Event, 2), cancel: cancel}
+	endpoint.events <- session.YMODEMFrameRetry{
+		Direction: "upload",
+		Path:      "fw.bin",
+		Block:     1,
+		Attempt:   2,
+		Reason:    "NAK",
+	}
+	close(endpoint.events)
+	input, inputWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer inputWriter.Close()
+	var local bytes.Buffer
+	frontend := New(Config{
+		Terminal: &fakeTerminal{},
+		Input:    input,
+		Output:   &bytes.Buffer{},
+		Local:    &local,
+		Logger:   logging.New(&local),
+	})
+
+	if err := frontend.Run(ctx, endpoint); err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if !strings.Contains(local.String(), "transfer.ymodem_frame_retry") {
+		t.Fatalf("expected retry log, got %q", local.String())
 	}
 }

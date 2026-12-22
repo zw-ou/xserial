@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
 	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
 )
 
@@ -70,7 +69,7 @@ func (m *model) handleMarkKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.modal = ""
 		m.marking = true
 		return m.tasks.wrap(func() tea.Msg {
-			_, err := recorder.Append(capture.Record{Kind: "mark", At: entry.At, Data: entry.Data, Note: note})
+			err := recorder.AppendMark(entry.At, entry.Data, note)
 			return markedMsg{id: id, at: entry.At, note: note, err: err}
 		})
 	default:

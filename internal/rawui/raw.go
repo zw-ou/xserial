@@ -12,6 +12,7 @@ import (
 
 	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/ZhiWei-Ou/xserial/internal/linetime"
+	"github.com/ZhiWei-Ou/xserial/internal/logging"
 	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	"github.com/muesli/cancelreader"
@@ -31,6 +32,7 @@ type Config struct {
 	Hexdump       bool
 	ChopLongLines bool
 	StatusBar     *StatusBar
+	Logger        *logging.Logger
 }
 
 type Frontend struct {
@@ -237,7 +239,14 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 				progress.render(f.cfg.Local, event)
 			case session.YMODEMFrameRetry:
 				progress.endLine(f.cfg.Local)
-				event.Acknowledge()
+				f.cfg.Logger.Warn(
+					"transfer.ymodem_frame_retry",
+					"direction", event.Direction,
+					"path", event.Path,
+					"block", event.Block,
+					"attempt", event.Attempt,
+					"reason", event.Reason,
+				)
 			case session.YMODEMFinished:
 				ymodemMode = false
 				state = inputNormal

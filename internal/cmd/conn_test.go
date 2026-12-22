@@ -110,7 +110,7 @@ func TestParseConnOptionsAcceptsPartialPositionalConfig(t *testing.T) {
 }
 
 func TestParseConnOptionsRejectsInvalidConfig(t *testing.T) {
-	for _, cfg := range []string{"", "0", "baud", "9600,", "9600,0", "9600,8,X", "9600,8,N,3", "9600,8,N,1,extra"} {
+	for _, cfg := range []string{"", "0", "baud", "9600,", "9600,0", "9600,4", "9600,8,X", "9600,8,N,3", "9600,8,N,1,extra"} {
 		t.Run(cfg, func(t *testing.T) {
 			if _, err := parseConnOptions([]string{"COM3", cfg}, "", false, false); err == nil {
 				t.Fatalf("parseConnOptions(%q) error = nil, want error", cfg)

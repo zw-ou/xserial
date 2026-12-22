@@ -11,6 +11,7 @@ import (
 	"github.com/ZhiWei-Ou/xserial/internal/demo"
 	"github.com/ZhiWei-Ou/xserial/internal/logging"
 	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/ZhiWei-Ou/xserial/internal/sessionmcp"
 )
 
 type readyTerminal struct {
@@ -50,9 +51,11 @@ func TestRemoteSendPreservesRawDeviceBytesAndRestore(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	frontend := New(Config{Terminal: terminal, Input: input, Output: output, Local: logger})
+	frontend := New(Config{Terminal: terminal, Input: input, Output: output, Local: logger, Logger: logger})
+	cfg := session.Config{Port: demo.NewPort(), Frontend: frontend}
+	sessionmcp.Wire(&cfg, debug)
 	go func() {
-		done <- session.New(session.Config{Port: demo.NewPort(), Debug: debug, Frontend: frontend, Logger: logger}).Run(ctx)
+		done <- session.New(cfg).Run(ctx)
 	}()
 	<-terminal.ready
 	status := debug.Status()
