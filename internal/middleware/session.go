@@ -61,10 +61,11 @@ type endpoint struct {
 	latestTransfer atomic.Pointer[trackedTransfer]
 	deliveredBytes atomic.Uint64
 
-	startCh  chan startTransferCmd
-	cancelCh chan struct{}
-	finishCh chan finishTransferCmd
-	workers  sync.WaitGroup
+	startCh    chan startTransferCmd
+	cancelCh   chan struct{}
+	finishCh   chan finishTransferCmd
+	routerDone chan struct{}
+	workers    sync.WaitGroup
 }
 
 func (e *endpoint) Events() <-chan Event {
@@ -270,6 +271,7 @@ func (s *Session) Run(parent context.Context) error {
 		startCh:         make(chan startTransferCmd),
 		cancelCh:        make(chan struct{}, 1),
 		finishCh:        make(chan finishTransferCmd),
+		routerDone:      make(chan struct{}),
 	}
 	if s.cfg.BindRemote != nil {
 		if unbind := s.cfg.BindRemote(e); unbind != nil {

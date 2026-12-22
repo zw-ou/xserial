@@ -375,11 +375,7 @@ func (e *endpoint) finishTransfer(active *activeTransferState, stream *transferS
 	}
 	select {
 	case e.finishCh <- cmd:
-		select {
-		case <-active.tr.done:
-		case <-e.ctx.Done():
-			e.finalizeTransferFallback(active, stream.pending, finished)
-		}
+		<-active.tr.done
 	case <-e.ctx.Done():
 		e.finalizeTransferFallback(active, stream.pending, finished)
 	}
@@ -387,6 +383,10 @@ func (e *endpoint) finishTransfer(active *activeTransferState, stream *transferS
 
 func (e *endpoint) finalizeTransferFallback(active *activeTransferState, streamPending []byte, finished YMODEMFinished) {
 	active.cancel()
+	// Wait for runEventLoop to exit so active.overflow and e.deliveredBytes have no concurrent writer.
+	if e.routerDone != nil {
+		<-e.routerDone
+	}
 	leftover := drainTransferBytes(streamPending, active.input, active.overflow)
 	var postCursor string
 	if e.observer != nil {
@@ -415,6 +415,9 @@ func drainTransferBytes(streamPending []byte, input <-chan []byte, overflow [][]
 // runEventLoop owns active transfer routing, deliveredBytes, and ordered
 // emission of backend and transfer-completion events onto e.events.
 func (e *endpoint) runEventLoop(ctx context.Context) error {
+	if e.routerDone != nil {
+		defer close(e.routerDone)
+	}
 	backendEvents := e.backend.Events()
 	var active *activeTransferState
 

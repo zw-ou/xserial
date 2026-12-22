@@ -556,6 +556,43 @@ func TestYMODEMUploadWithFrameRetriesCompletesWhenFrontendIgnoresRetry(t *testin
 	}
 }
 
+func TestConcurrentQuitDuringActiveTransferWithIncomingTraffic(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "fw.bin")
+	if err := os.WriteFile(file, bytes.Repeat([]byte("A"), 512), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		sessionConn, deviceConn := net.Pipe()
+		stopDevice := make(chan struct{})
+		go func() {
+			defer close(stopDevice)
+			for {
+				if err := iox.WriteFull(deviceConn, []byte("noise-chunk\r\n")); err != nil {
+					return
+				}
+			}
+		}()
+
+		frontend := frontendFunc(func(ctx context.Context, e Endpoint) error {
+			if err := e.StartYMODEMUpload(ctx, file); err != nil {
+				return err
+			}
+			// Quit immediately while backend is flooding RX chunks into the router.
+			e.Quit()
+			return nil
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := New(Config{Port: ymodemTestPort{Conn: sessionConn}, Frontend: frontend}).Run(ctx)
+		cancel()
+		_ = deviceConn.Close()
+		<-stopDevice
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	}
+}
+
 type ymodemTestPort struct {
 	net.Conn
 }
