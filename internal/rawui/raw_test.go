@@ -454,7 +454,7 @@ func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
 		}
 	}()
 
-	// Enter search mode (`Ctrl-p /`), type "err", and verify live highlighting before Enter.
+	// Enter search mode (`Ctrl-p /`), type "err"; output before Enter is NOT highlighted yet.
 	if _, err := inputWriter.Write([]byte{DefaultPrefixKey, '/', 'e', 'r', 'r'}); err != nil {
 		t.Fatal(err)
 	}
@@ -462,17 +462,24 @@ func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
 		return strings.Contains(local.String(), "Search (/): err")
 	})
 
-	endpoint.events <- session.Received{Data: []byte("OK ERROR")}
+	endpoint.events <- session.Received{Data: []byte("BEFORE ERROR\n")}
 	waitForCondition(t, func() bool {
-		return strings.Contains(output.String(), defaultHighlightSeq+"ERR"+resetSGRSeq+"OR")
+		return strings.Contains(output.String(), "BEFORE ERROR\n")
 	})
+	if strings.Contains(output.String(), defaultHighlightSeq) {
+		t.Fatalf("unexpected highlight before Enter: %q", output.String())
+	}
 
-	// Lock keyword with Enter and confirm normal serial input resumes.
+	// Lock keyword with Enter; highlighting starts for subsequent output and normal serial input resumes.
 	if _, err := inputWriter.Write([]byte{'\r', 'x'}); err != nil {
 		t.Fatal(err)
 	}
 	waitForCondition(t, func() bool {
 		return len(endpoint.sentBytes()) == 1 && endpoint.sentBytes()[0] == 'x'
+	})
+	endpoint.events <- session.Received{Data: []byte("AFTER ERROR\n")}
+	waitForCondition(t, func() bool {
+		return strings.Contains(output.String(), "AFTER "+defaultHighlightSeq+"ERR"+resetSGRSeq+"OR\n")
 	})
 
 	// Cross-chunk match and partial prefix flush timer work end-to-end.

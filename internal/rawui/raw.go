@@ -232,9 +232,6 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 	cancelSearch := func() error {
 		escapeTimer.Stop()
 		search.clearPending()
-		if err := applySearchQuery(activeSearchQuery); err != nil {
-			return err
-		}
 		state = inputNormal
 		if err := syncSearchBar(); err != nil {
 			return err
@@ -441,11 +438,6 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						}
 					}
 				case !res.pendingEsc:
-					if res.changed {
-						if err := applySearchQuery(search.text()); err != nil {
-							return err
-						}
-					}
 					if err := syncSearchBar(); err != nil {
 						return err
 					}
