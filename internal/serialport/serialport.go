@@ -5,12 +5,11 @@ import (
 	"io"
 	"strings"
 
+	"github.com/ZhiWei-Ou/xserial/internal/serialcfg"
 	"go.bug.st/serial"
 )
 
-type Port interface {
-	io.ReadWriteCloser
-}
+type Port = io.ReadWriteCloser
 
 type Config struct {
 	BaudRate int
@@ -94,8 +93,12 @@ func modeFromConfig(cfg Config) (*serial.Mode, error) {
 		DataBits: cfg.DataBits,
 	}
 
-	switch strings.ToLower(cfg.Parity) {
-	case "", "none":
+	parity, err := serialcfg.NormalizeParity(cfg.Parity)
+	if err != nil {
+		return nil, err
+	}
+	switch parity {
+	case "none":
 		mode.Parity = serial.NoParity
 	case "odd":
 		mode.Parity = serial.OddParity
@@ -105,19 +108,19 @@ func modeFromConfig(cfg Config) (*serial.Mode, error) {
 		mode.Parity = serial.MarkParity
 	case "space":
 		mode.Parity = serial.SpaceParity
-	default:
-		return nil, fmt.Errorf("unsupported parity %q", cfg.Parity)
 	}
 
-	switch strings.ToLower(cfg.StopBits) {
-	case "", "1":
+	stopBits, err := serialcfg.NormalizeStopBits(cfg.StopBits)
+	if err != nil {
+		return nil, err
+	}
+	switch stopBits {
+	case "1":
 		mode.StopBits = serial.OneStopBit
 	case "1.5":
 		mode.StopBits = serial.OnePointFiveStopBits
 	case "2":
 		mode.StopBits = serial.TwoStopBits
-	default:
-		return nil, fmt.Errorf("unsupported stop bits %q", cfg.StopBits)
 	}
 
 	return mode, nil

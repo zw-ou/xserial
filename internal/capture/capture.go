@@ -14,7 +14,12 @@ import (
 
 const Version = 1
 
-var ErrRecording = errors.New("session recording failed")
+type recordingError struct{}
+
+func (recordingError) Error() string { return "session recording failed" }
+func (recordingError) IsFatal() bool { return true }
+
+var ErrRecording error = recordingError{}
 
 type Header struct {
 	Format   string    `json:"format"`

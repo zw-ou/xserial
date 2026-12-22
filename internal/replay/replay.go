@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/ZhiWei-Ou/xserial/internal/capture"
-	"github.com/ZhiWei-Ou/xserial/internal/rawui"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
+	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -21,7 +21,7 @@ type Config struct {
 	Input    io.Reader
 	Output   io.Writer
 	Local    io.Writer
-	Terminal rawui.Terminal
+	Terminal terminal.Terminal
 	Hexdump  bool
 	Framing  FrameConfig
 	Size     func() (width, height int)
@@ -56,7 +56,7 @@ func Run(ctx context.Context, cfg Config, session capture.Session) (runErr error
 			return errors.Join(err, cfg.Terminal.Restore())
 		}
 		defer func() {
-			runErr = errors.Join(runErr, transfer.WriteFull(cfg.Output, []byte("\x1b[0m\x1b[?25h\r\n")), restoreOutput(), cfg.Terminal.Restore())
+			runErr = errors.Join(runErr, iox.WriteFull(cfg.Output, []byte("\x1b[0m\x1b[?25h\r\n")), restoreOutput(), cfg.Terminal.Restore())
 		}()
 		reader, err := uv.NewCancelReader(cfg.Input)
 		if err != nil {
@@ -170,7 +170,7 @@ func Run(ctx context.Context, cfg Config, session capture.Session) (runErr error
 				index, paused = 0, false
 				if hex != nil {
 					hex = newHexScreen(cfg)
-				} else if err := transfer.WriteFull(cfg.Output, []byte("\x1b[0m\x1b[2J\x1b[H")); err != nil {
+				} else if err := iox.WriteFull(cfg.Output, []byte("\x1b[0m\x1b[2J\x1b[H")); err != nil {
 					return err
 				}
 				if err := status("playing"); err != nil {
@@ -189,7 +189,7 @@ func Run(ctx context.Context, cfg Config, session capture.Session) (runErr error
 					return err
 				}
 			} else if record.Kind == "rx" {
-				if err := transfer.WriteFull(cfg.Output, record.Data); err != nil {
+				if err := iox.WriteFull(cfg.Output, record.Data); err != nil {
 					return fmt.Errorf("write recorded output: %w", err)
 				}
 			}

@@ -109,6 +109,11 @@ func TestRecordingFailureIsStickyAndInvalidFilesAreRejected(t *testing.T) {
 	for range 2 {
 		if _, err := w.Append(Record{Kind: "rx", Data: []byte{1}}); !errors.Is(err, ErrRecording) || !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("record error = %v", err)
+		} else {
+			var fatal interface{ IsFatal() bool }
+			if !errors.As(err, &fatal) || !fatal.IsFatal() {
+				t.Fatalf("record error %v does not implement IsFatal() == true", err)
+			}
 		}
 	}
 	if dst.writes != 2 {

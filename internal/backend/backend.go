@@ -8,8 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 )
 
 var ErrDisconnected = errors.New("serial port is disconnected")
@@ -17,7 +16,17 @@ var ErrStaleConnection = errors.New("serial connection changed before writing")
 
 const DefaultReconnectInterval = time.Second
 
-type Port interface{ io.ReadWriteCloser }
+type Port = io.ReadWriteCloser
+
+type fatalError interface {
+	error
+	IsFatal() bool
+}
+
+func isFatalError(err error) bool {
+	var target fatalError
+	return errors.As(err, &target) && target.IsFatal()
+}
 
 type Event interface{ isBackendEvent() }
 
@@ -252,13 +261,13 @@ func (s *Session) runWriter(ctx context.Context, e *Endpoint, failures chan<- co
 				req.done <- ErrDisconnected
 				continue
 			}
-			if err := transfer.WriteFull(&observedWriter{ctx: req.ctx, port: port, observer: e.observer, generation: generation}, req.data); err != nil {
+			if err := iox.WriteFull(&observedWriter{ctx: req.ctx, port: port, observer: e.observer, generation: generation}, req.data); err != nil {
 				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					req.done <- err
 					continue
 				}
 				req.done <- fmt.Errorf("%w: %w", ErrDisconnected, err)
-				if errors.Is(err, capture.ErrRecording) {
+				if isFatalError(err) {
 					return err
 				}
 				select {
@@ -324,7 +333,7 @@ func (s *Session) runConnections(ctx context.Context, e *Endpoint, failures chan
 			e.setConnection(nil, generation)
 			_ = port.Close()
 			<-readerDone
-			if errors.Is(failure.err, capture.ErrRecording) {
+			if isFatalError(failure.err) {
 				return failure.err
 			}
 			e.emit(Disconnected{Err: failure.err})

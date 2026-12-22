@@ -8,56 +8,21 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/ZhiWei-Ou/xserial/internal/linetime"
 	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	"github.com/muesli/cancelreader"
 	"golang.org/x/term"
 )
 
 const DefaultPrefixKey byte = 0x10
 
-type Terminal interface {
-	MakeRaw() error
-	Restore() error
-}
-
-type OSTerminal struct {
-	file     *os.File
-	oldState *term.State
-	mu       sync.Mutex
-}
-
-func NewOSTerminal(file *os.File) *OSTerminal { return &OSTerminal{file: file} }
-
-func (t *OSTerminal) MakeRaw() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	oldState, err := term.MakeRaw(int(t.file.Fd()))
-	if err != nil {
-		return err
-	}
-	t.oldState = oldState
-	return nil
-}
-
-func (t *OSTerminal) Restore() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.oldState == nil {
-		return nil
-	}
-	err := term.Restore(int(t.file.Fd()), t.oldState)
-	t.oldState = nil
-	return err
-}
-
 type Config struct {
 	Connection    session.ConnectionConfig
-	Terminal      Terminal
+	Terminal      terminal.Terminal
 	Input         io.Reader
 	Output        io.Writer
 	Local         io.Writer
@@ -265,7 +230,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 				if ymodemMode {
 					continue
 				}
-				if err := transfer.WriteFull(deviceOutput, event.Data); err != nil {
+				if err := iox.WriteFull(deviceOutput, event.Data); err != nil {
 					return fmt.Errorf("write device output: %w", err)
 				}
 			case session.YMODEMProgress:

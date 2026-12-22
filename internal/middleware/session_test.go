@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/ZhiWei-Ou/xserial/internal/logging"
 	"github.com/ZhiWei-Ou/xserial/internal/transfer"
 )
@@ -188,7 +189,7 @@ func TestSessionAppliesRuntimeConnectionConfiguration(t *testing.T) {
 	go func() {
 		defer close(deviceDone)
 		for {
-			if err := transfer.WriteFull(devicePort, []byte("device output")); err != nil {
+			if err := iox.WriteFull(devicePort, []byte("device output")); err != nil {
 				return
 			}
 		}
@@ -349,7 +350,7 @@ func TestSessionRunsYMODEMUploadThroughSharedSerialReaderAndWriter(t *testing.T)
 			receiveErr <- fmt.Errorf("console input = %q", got)
 			return
 		}
-		receiveErr <- transfer.WriteFull(devicePort, consoleOutput)
+		receiveErr <- iox.WriteFull(devicePort, consoleOutput)
 	}()
 	frontend := frontendFunc(func(ctx context.Context, endpoint Endpoint) error {
 		if err := endpoint.StartYMODEMUpload(ctx, source); err != nil {
@@ -409,11 +410,11 @@ func TestYMODEMDownloadShowsDeviceTextThatEndedTheTransfer(t *testing.T) {
 			deviceErr <- fmt.Errorf("receiver request = %q", request)
 			return
 		}
-		if err := transfer.WriteFull(devicePort, []byte(deviceText)); err != nil {
+		if err := iox.WriteFull(devicePort, []byte(deviceText)); err != nil {
 			deviceErr <- err
 			return
 		}
-		deviceErr <- transfer.WriteFull(devicePort, []byte(prompt))
+		deviceErr <- iox.WriteFull(devicePort, []byte(prompt))
 	}()
 
 	var finished YMODEMFinished

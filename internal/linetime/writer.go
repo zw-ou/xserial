@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 )
 
 type Writer struct {
@@ -30,7 +30,7 @@ func (w *Writer) Write(data []byte) (int, error) {
 	for len(data) > 0 {
 		if w.lineStart {
 			prefix := fmt.Sprintf("[%s] ", w.now().Format(w.format))
-			if err := transfer.WriteFull(w.dst, []byte(prefix)); err != nil {
+			if err := iox.WriteFull(w.dst, []byte(prefix)); err != nil {
 				return written, err
 			}
 			w.lineStart = false
@@ -38,14 +38,14 @@ func (w *Writer) Write(data []byte) (int, error) {
 
 		lineEnd := bytes.IndexByte(data, '\n')
 		if lineEnd < 0 {
-			if err := transfer.WriteFull(w.dst, data); err != nil {
+			if err := iox.WriteFull(w.dst, data); err != nil {
 				return written, err
 			}
 			return written + len(data), nil
 		}
 
 		lineEnd++
-		if err := transfer.WriteFull(w.dst, data[:lineEnd]); err != nil {
+		if err := iox.WriteFull(w.dst, data[:lineEnd]); err != nil {
 			return written, err
 		}
 		written += lineEnd

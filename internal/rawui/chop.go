@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/parser"
 	"golang.org/x/term"
@@ -82,7 +82,7 @@ func (w *chopWriter) Write(data []byte) (int, error) {
 			w.out = append(w.out, b)
 		}
 	}
-	if err := transfer.WriteFull(w.dst, w.out); err != nil {
+	if err := iox.WriteFull(w.dst, w.out); err != nil {
 		return 0, err
 	}
 	return len(data), nil

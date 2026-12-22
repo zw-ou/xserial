@@ -9,8 +9,8 @@ import (
 
 	"github.com/ZhiWei-Ou/xserial/internal/capture"
 	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
-	"github.com/ZhiWei-Ou/xserial/internal/rawui"
 	"github.com/ZhiWei-Ou/xserial/internal/replay"
+	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -35,7 +35,7 @@ func newReplayCommand() *cobra.Command {
 			input, inputFile := cfg.Input.(*os.File)
 			output, outputFile := cfg.Output.(*os.File)
 			if inputFile && outputFile && term.IsTerminal(int(input.Fd())) && term.IsTerminal(int(output.Fd())) {
-				cfg.Terminal = rawui.NewOSTerminal(input)
+				cfg.Terminal = terminal.NewOSTerminal(input)
 				cfg.Size = func() (int, int) {
 					width, height, err := term.GetSize(int(output.Fd()))
 					if err != nil || width < 1 || height < 1 {

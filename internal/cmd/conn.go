@@ -18,6 +18,7 @@ import (
 	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/ZhiWei-Ou/xserial/internal/rawui"
 	"github.com/ZhiWei-Ou/xserial/internal/serialport"
+	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	serialtui "github.com/ZhiWei-Ou/xserial/internal/tui"
 	"github.com/ZhiWei-Ou/xserial/internal/workbench"
 	"github.com/spf13/cobra"
@@ -241,7 +242,7 @@ func runConn(ctx context.Context, opts connOptions) (runErr error) {
 	} else {
 		frontend = rawui.New(rawui.Config{
 			Connection:    connectionConfig,
-			Terminal:      rawui.NewOSTerminal(os.Stdin),
+			Terminal:      terminal.NewOSTerminal(os.Stdin),
 			Hexdump:       opts.hexdump,
 			ChopLongLines: opts.chopLongLines,
 			Input:         os.Stdin,

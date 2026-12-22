@@ -7,7 +7,7 @@ import (
 
 	"github.com/ZhiWei-Ou/xserial/internal/capture"
 	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -199,5 +199,5 @@ func (h *hexScreen) render(state string) error {
 	} else {
 		content += "\r\n"
 	}
-	return transfer.WriteFull(h.cfg.Output, []byte(content))
+	return iox.WriteFull(h.cfg.Output, []byte(content))
 }

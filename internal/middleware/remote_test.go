@@ -18,6 +18,7 @@ import (
 
 	"github.com/ZhiWei-Ou/xserial/internal/capture"
 	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/ZhiWei-Ou/xserial/internal/transfer"
 )
 
@@ -557,7 +558,7 @@ func (c *trailingWriteConn) Write(p []byte) (int, error) {
 	// After the second ACK+C (post-EOT2), the next 1-byte ACK is the batch-end ACK.
 	if c.ackC == 2 && len(p) == 1 && p[0] == 0x06 && len(c.trailingMsg) > 0 {
 		combined := append([]byte{p[0]}, c.trailingMsg...)
-		if err := transfer.WriteFull(c.Conn, combined); err != nil {
+		if err := iox.WriteFull(c.Conn, combined); err != nil {
 			return 0, err
 		}
 		c.trailingMsg = nil
@@ -581,7 +582,7 @@ func TestYMODEMControllerFailureTailOutputAndUTF8Cap(t *testing.T) {
 	deviceErr := make(chan error, 1)
 	go func() {
 		<-allowDeviceMsg
-		deviceErr <- transfer.WriteFull(deviceConn, []byte(deviceMsg))
+		deviceErr <- iox.WriteFull(deviceConn, []byte(deviceMsg))
 	}()
 
 	debug := debugsession.New(debugsession.Connection{})
@@ -888,7 +889,7 @@ func TestYMODEMSeparatePostFlashWriteAndPercentRounding(t *testing.T) {
 			return
 		}
 		// Separate Write immediately after final ACK returns from ReceiveYMODEMFile.
-		deviceErr <- transfer.WriteFull(deviceConn, []byte(postFlash))
+		deviceErr <- iox.WriteFull(deviceConn, []byte(postFlash))
 	}()
 
 	debug := debugsession.New(debugsession.Connection{})
@@ -987,7 +988,7 @@ func TestYMODEMCancelWithFullInputOverflowPreservesOrderAndPostCursor(t *testing
 		<-allowDevice
 		for i := range totalChunks {
 			msg := fmt.Sprintf("chunk-%02d\r\n", i)
-			if err := transfer.WriteFull(deviceConn, []byte(msg)); err != nil {
+			if err := iox.WriteFull(deviceConn, []byte(msg)); err != nil {
 				deviceErr <- err
 				return
 			}

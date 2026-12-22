@@ -23,6 +23,7 @@ import (
 
 	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
 	"github.com/ZhiWei-Ou/xserial/internal/demo"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/ZhiWei-Ou/xserial/internal/mcpdaemon"
 	"github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/ZhiWei-Ou/xserial/internal/transfer"
@@ -453,7 +454,7 @@ func (c *trailingWriteConn) Write(p []byte) (int, error) {
 	}
 	if c.ackC == 2 && len(p) == 1 && p[0] == 0x06 && len(c.trailingMsg) > 0 {
 		combined := append([]byte{p[0]}, c.trailingMsg...)
-		if err := transfer.WriteFull(c.Conn, combined); err != nil {
+		if err := iox.WriteFull(c.Conn, combined); err != nil {
 			return 0, err
 		}
 		c.trailingMsg = nil

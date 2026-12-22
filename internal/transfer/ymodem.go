@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"hash/crc32"
 	"io"
 	"os"
@@ -411,7 +412,7 @@ func writeYMODEM(ctx context.Context, dst io.Writer, data []byte) error {
 	if err := ctx.Err(); err != nil {
 		return context.Canceled
 	}
-	return WriteFull(dst, data)
+	return iox.WriteFull(dst, data)
 }
 
 func crc16XMODEM(data []byte) uint16 {
