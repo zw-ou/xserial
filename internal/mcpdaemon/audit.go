@@ -84,8 +84,8 @@ func (a *auditLog) read(ctx context.Context, in AuditInput) (AuditResult, error)
 
 func (c *Client) FollowAudit(ctx context.Context, after uint64, output io.Writer) error {
 	for {
-		var result AuditResult
-		if err := c.Call(ctx, "audit", AuditInput{After: after}, &result); err != nil {
+		result, err := c.Audit(ctx, AuditInput{After: after})
+		if err != nil {
 			return err
 		}
 		for _, line := range result.Lines {

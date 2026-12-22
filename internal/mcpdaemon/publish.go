@@ -12,10 +12,6 @@ import (
 	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
 )
 
-type Caller interface {
-	Call(context.Context, string, any, any) error
-}
-
 // Publication owns IPC only. Closing it cancels readers and removes discovery
 // metadata; the terminal remains the sole owner of the serial session.
 type Publication struct {
@@ -66,52 +62,35 @@ func (p *Publication) Close() error { p.cancel(); <-p.done; return p.err }
 
 type sessionCaller struct{ session *debugsession.Session }
 
-func (c sessionCaller) Call(ctx context.Context, op string, input, output any) error {
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return err
-	}
-	var result any
+func (c sessionCaller) handle(ctx context.Context, op string, rawInput json.RawMessage) (any, error) {
 	switch op {
 	case "status":
-		result = c.session.Status()
+		return c.session.Status(), nil
 	case "read":
-		in, decodeErr := decode[debugsession.ReadInput](raw)
-		if decodeErr != nil {
-			return decodeErr
+		in, err := decode[debugsession.ReadInput](rawInput)
+		if err != nil {
+			return nil, err
 		}
-		result, err = c.session.Read(ctx, in)
+		return c.session.Read(ctx, in)
 	case "send":
-		in, decodeErr := decode[debugsession.SendInput](raw)
-		if decodeErr != nil {
-			return decodeErr
+		in, err := decode[debugsession.SendInput](rawInput)
+		if err != nil {
+			return nil, err
 		}
-		result, err = c.session.Send(ctx, in)
+		return c.session.Send(ctx, in)
 	case "search":
-		in, decodeErr := decode[debugsession.SearchInput](raw)
-		if decodeErr != nil {
-			return decodeErr
+		in, err := decode[debugsession.SearchInput](rawInput)
+		if err != nil {
+			return nil, err
 		}
-		result, err = c.session.Search(ctx, in)
+		return c.session.Search(ctx, in)
 	case "ymodem":
-		in, decodeErr := decode[debugsession.YMODEMInput](raw)
-		if decodeErr != nil {
-			return decodeErr
+		in, err := decode[debugsession.YMODEMInput](rawInput)
+		if err != nil {
+			return nil, err
 		}
-		result, err = c.session.YMODEM(ctx, in)
+		return c.session.YMODEM(ctx, in)
 	default:
-		return &debugsession.Fault{Code: "invalid_argument", Message: "unsupported terminal operation"}
+		return nil, &debugsession.Fault{Code: "invalid_argument", Message: "unsupported terminal operation"}
 	}
-	return errors.Join(err, assign(output, result))
-}
-
-func assign(output, result any) error {
-	if output == nil {
-		return nil
-	}
-	data, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, output)
 }

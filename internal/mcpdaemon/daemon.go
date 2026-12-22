@@ -14,12 +14,15 @@ import (
 	"time"
 
 	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/mcpserver"
 )
+
+type rpcHandler interface {
+	handle(ctx context.Context, operation string, rawInput json.RawMessage) (any, error)
+}
 
 // serveRPC authenticates local peers before exposing operations. It cancels
 // handlers on EOF and waits for them on shutdown; closing it never closes serial I/O.
-func serveRPC(ctx context.Context, listener net.Listener, token string, caller Caller, stop context.CancelFunc, allowStop bool) error {
+func serveRPC(ctx context.Context, listener net.Listener, token string, handler rpcHandler, stop context.CancelFunc, allowStop bool) error {
 	connections := make(map[net.Conn]struct{})
 	var mu sync.Mutex
 	var workers sync.WaitGroup
@@ -67,7 +70,7 @@ func serveRPC(ctx context.Context, listener net.Listener, token string, caller C
 			_ = conn.SetDeadline(time.Time{})
 			clientCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
-			p := &peer{clientID: rand.Text(), ctx: clientCtx, service: caller, active: make(map[uint64]context.CancelFunc), canceled: make(map[uint64]bool), finished: make(map[uint64]bool)}
+			p := &peer{clientID: rand.Text(), ctx: clientCtx, service: handler, active: make(map[uint64]context.CancelFunc), canceled: make(map[uint64]bool), finished: make(map[uint64]bool)}
 			if allowStop {
 				p.stop = stop
 			}
@@ -103,7 +106,7 @@ func (c *watchedConn) Read(data []byte) (int, error) {
 type peer struct {
 	clientID        string
 	ctx             context.Context
-	service         Caller
+	service         rpcHandler
 	stop            context.CancelFunc
 	mu              sync.Mutex
 	active          map[uint64]context.CancelFunc
@@ -120,7 +123,7 @@ func (p *peer) Call(req Request, reply *Reply) error {
 	if requestID == "" {
 		requestID = strconv.FormatUint(req.ID, 10)
 	}
-	ctx, cancel := context.WithCancel(mcpserver.WithIdentity(p.ctx, clientID, requestID))
+	ctx, cancel := context.WithCancel(debugsession.WithIdentity(p.ctx, clientID, requestID))
 	p.mu.Lock()
 	p.active[req.ID] = cancel
 	if p.canceled[req.ID] {
@@ -139,13 +142,22 @@ func (p *peer) Call(req Request, reply *Reply) error {
 		}
 		p.mu.Unlock()
 	}()
+	var output any
 	var err error
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	} else if req.Operation == "stop" && p.stop != nil {
 		p.stop()
 	} else {
-		err = p.service.Call(ctx, req.Operation, req.Input, &reply.Output)
+		output, err = p.service.handle(ctx, req.Operation, req.Input)
+	}
+	if output != nil {
+		data, marshalErr := json.Marshal(output)
+		if marshalErr != nil && err == nil {
+			err = marshalErr
+		} else {
+			reply.Output = data
+		}
 	}
 	if err != nil {
 		var fault *debugsession.Fault
