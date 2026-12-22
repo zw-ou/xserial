@@ -290,3 +290,38 @@ func TestStatusBarConnectionMarkerKeepsTips(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusBarSearchInlineAndActiveBadge(t *testing.T) {
+	b := &StatusBar{width: 80, state: "Connected", mode: inputSearch, cfg: session.ConnectionConfig{PortName: "/dev/cu.usbserial", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}}
+	b.search = statusSearch{input: "error", cursor: 5}
+	line := b.view(time.Now())
+	if !strings.HasPrefix(line, "/ error▏") || !strings.Contains(line, "Enter apply") {
+		t.Fatalf("search view = %q", line)
+	}
+	if ansi.StringWidth(line) > 79 {
+		t.Fatalf("search view exceeded width: %d > 79 (%q)", ansi.StringWidth(line), line)
+	}
+
+	b.color = true
+	colored := ansi.Strip(b.view(time.Now()))
+	if !strings.HasPrefix(colored, "/ error▏") {
+		t.Fatalf("colored search view = %q", colored)
+	}
+
+	// Narrow width fits cleanly without wrapping.
+	b.width = 24
+	b.search = statusSearch{input: "very-long-search-keyword", cursor: 24}
+	narrow := ansi.Strip(b.view(time.Now()))
+	if ansi.StringWidth(narrow) > 23 {
+		t.Fatalf("narrow search view exceeded width: %d > 23 (%q)", ansi.StringWidth(narrow), narrow)
+	}
+
+	// Normal mode keeps active search badge visible instead of rotating tips.
+	b.width = 80
+	b.mode = inputNormal
+	b.search = statusSearch{activeQuery: "error"}
+	badge := ansi.Strip(b.view(time.Now()))
+	if !strings.Contains(badge, "/error · <C-p> /") {
+		t.Fatalf("expected active search badge, got %q", badge)
+	}
+}

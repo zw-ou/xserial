@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ZhiWei-Ou/xserial/internal/logging"
 	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
@@ -84,6 +85,41 @@ func (e *fakeEndpoint) CancelTransfer() {
 	e.activeTransfer = ""
 }
 func (e *fakeEndpoint) Quit() { e.cancel() }
+
+func (e *fakeEndpoint) sentBytes() []byte {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]byte(nil), e.sent.Bytes()...)
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func waitForCondition(t *testing.T, fn func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if fn() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for condition")
+}
 
 func TestRawFrontendUsesCtrlPAndRestoresTerminal(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -389,5 +425,94 @@ func TestRawFrontendLogsYMODEMFrameRetryWithoutBlocking(t *testing.T) {
 	}
 	if !strings.Contains(local.String(), "transfer.ymodem_frame_retry") {
 		t.Fatalf("expected retry log, got %q", local.String())
+	}
+}
+
+func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
+	t.Setenv("TERM", "xterm-256color")
+	t.Setenv("NO_COLOR", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	endpoint := &fakeEndpoint{events: make(chan session.Event, 16), cancel: cancel}
+	input, inputWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer inputWriter.Close()
+
+	var output lockedBuffer
+	var local lockedBuffer
+	frontend := New(Config{Terminal: &fakeTerminal{}, Input: input, Output: &output, Local: &local})
+	done := make(chan error, 1)
+	go func() { done <- frontend.Run(ctx, endpoint) }()
+	finished := false
+	defer func() {
+		if !finished {
+			cancel()
+			<-done
+		}
+	}()
+
+	// Enter search mode (`Ctrl-p /`), type "err", and verify live highlighting before Enter.
+	if _, err := inputWriter.Write([]byte{DefaultPrefixKey, '/', 'e', 'r', 'r'}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, func() bool {
+		return strings.Contains(local.String(), "Search (/): err")
+	})
+
+	endpoint.events <- session.Received{Data: []byte("OK ERROR")}
+	waitForCondition(t, func() bool {
+		return strings.Contains(output.String(), defaultHighlightSeq+"ERR"+resetSGRSeq+"OR")
+	})
+
+	// Lock keyword with Enter and confirm normal serial input resumes.
+	if _, err := inputWriter.Write([]byte{'\r', 'x'}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, func() bool {
+		return len(endpoint.sentBytes()) == 1 && endpoint.sentBytes()[0] == 'x'
+	})
+
+	// Cross-chunk match and partial prefix flush timer work end-to-end.
+	endpoint.events <- session.Received{Data: []byte("er")}
+	endpoint.events <- session.Received{Data: []byte("r!")}
+	waitForCondition(t, func() bool {
+		return strings.Count(output.String(), defaultHighlightSeq) == 2
+	})
+	endpoint.events <- session.Received{Data: []byte("er")}
+	waitForCondition(t, func() bool {
+		return strings.HasSuffix(output.String(), "er")
+	})
+
+	// Re-open search, edit to "warn", then bare Esc + 'y' restores "err" and sends 'y'.
+	if _, err := inputWriter.Write([]byte{DefaultPrefixKey, '/', 'w', 'a', 'r', 'n', 0x1b, 'y'}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, func() bool {
+		return string(endpoint.sentBytes()) == "xy"
+	})
+	endpoint.events <- session.Received{Data: []byte("WARN err")}
+	waitForCondition(t, func() bool {
+		return strings.Contains(output.String(), "WARN "+defaultHighlightSeq+"err"+resetSGRSeq)
+	})
+
+	// Empty Enter clears highlighting cleanly.
+	if _, err := inputWriter.Write([]byte{DefaultPrefixKey, '/', 0x03, '\r'}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, func() bool {
+		return strings.Contains(local.String(), "Highlight cleared")
+	})
+	endpoint.events <- session.Received{Data: []byte("ERR")}
+	waitForCondition(t, func() bool {
+		return strings.HasSuffix(output.String(), "ERR")
+	})
+
+	cancel()
+	finished = true
+	if err := <-done; err != nil {
+		t.Fatalf("Run() error = %v", err)
 	}
 }

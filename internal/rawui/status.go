@@ -45,6 +45,14 @@ type StatusBar struct {
 	samples       []trafficSample
 	tx, rx        uint64
 	rate          float64
+	search        statusSearch
+}
+
+type statusSearch struct {
+	activeQuery string
+	input       string
+	cursor      int
+	allSelected bool
 }
 
 func NewStatusBar(output, local *os.File, traffic func() (tx, rx uint64)) *StatusBar {
@@ -187,6 +195,29 @@ func (b *StatusBar) update(state string, mode inputState) {
 	b.mode = mode
 }
 
+func (b *StatusBar) isActive() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.active
+}
+
+func (b *StatusBar) setSearch(mode inputState, search statusSearch) error {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.mode = mode
+	b.search = search
+	if !b.started {
+		return nil
+	}
+	return b.drawLocked()
+}
+
 func (b *StatusBar) drawLocked() error {
 	if b.parser.State() != parser.GroundState {
 		return nil
@@ -207,12 +238,10 @@ func (b *StatusBar) drawLocked() error {
 
 func (b *StatusBar) view(now time.Time) string {
 	width := max(1, b.width-1)
-	port := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, b.cfg.PortName)
+	if b.mode == inputSearch {
+		return b.searchView(width)
+	}
+	port := sanitizeSingleLine(b.cfg.PortName)
 	parity := "N"
 	if b.cfg.Parity != "" {
 		parity = strings.ToUpper(b.cfg.Parity[:1])
@@ -231,7 +260,14 @@ func (b *StatusBar) view(now time.Time) string {
 		indicator += "[" + statusText + "] "
 	}
 	indicatorWidth := ansi.StringWidth(indicator)
-	right, compact := b.tip(now)
+	activeQuery := sanitizeSingleLine(b.search.activeQuery)
+	var right, compact string
+	if activeQuery != "" {
+		right = "/" + activeQuery + " · <C-p> /"
+		compact = "/" + ansi.Truncate(activeQuery, max(4, width/4), "…")
+	} else {
+		right, compact = b.tip(now)
+	}
 	available := width
 	if right != "" {
 		available -= ansi.StringWidth(right) + 3
@@ -270,10 +306,85 @@ func (b *StatusBar) view(now time.Time) string {
 		runtime = muted.Render(runtime)
 	}
 	left = ansi.Truncate(indicator+port+settings+runtime, available, "…")
+	if activeQuery != "" && right != "" {
+		badge, hint, hasHint := strings.Cut(right, " · ")
+		styledRight := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render(badge)
+		if hasHint {
+			styledRight += muted.Render(" · " + hint)
+		}
+		return left + gap + styledRight
+	}
 	return left + gap + muted.Render(right)
 }
 
+func sanitizeSingleLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func (b *StatusBar) searchView(width int) string {
+	const (
+		fullHint    = "Enter apply · <C-c> clear · Esc cancel"
+		compactHint = "Enter · Esc"
+	)
+	right := fullHint
+	if width < ansi.StringWidth(right)+14 {
+		right = compactHint
+	}
+	if width < ansi.StringWidth(right)+10 {
+		right = ""
+	}
+	avail := width
+	if right != "" {
+		avail -= ansi.StringWidth(right) + 3
+	}
+	room := max(1, avail-2)
+	runes := []rune(sanitizeSingleLine(b.search.input))
+	cursor := max(0, min(b.search.cursor, len(runes)))
+
+	var leftPlain, leftStyled string
+	if b.search.allSelected && len(runes) > 0 {
+		visible := ansi.Truncate(string(runes), room, "")
+		leftPlain = "/ " + visible
+		if b.color {
+			prefix := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render("/ ")
+			selected := lipgloss.NewStyle().Foreground(lipgloss.Color("#F8FAFC")).Background(lipgloss.Color("#334155")).Render(visible)
+			leftStyled = prefix + selected
+		}
+	} else {
+		textRoom := max(0, room-1)
+		start := 0
+		for start < cursor && ansi.StringWidth(string(runes[start:cursor])) > textRoom {
+			start++
+		}
+		before := string(runes[start:cursor])
+		after := ansi.Truncate(string(runes[cursor:]), max(0, textRoom-ansi.StringWidth(before)), "")
+		leftPlain = "/ " + before + "▏" + after
+		if b.color {
+			prefix := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render("/ ")
+			queryStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB"))
+			cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true)
+			leftStyled = prefix + queryStyle.Render(before) + cursorStyle.Render("▏") + queryStyle.Render(after)
+		}
+	}
+
+	gap := ""
+	if right != "" {
+		gap = strings.Repeat(" ", max(3, width-ansi.StringWidth(leftPlain)-ansi.StringWidth(right)))
+	}
+	if !b.color {
+		return leftPlain + gap + right
+	}
+	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("#808080"))
+	return leftStyled + gap + muted.Render(right)
+}
+
 var normalTips = []string{
+	"<C-p> / search highlight",
 	"<C-p> h help",
 	"<C-p> i port info",
 	"<C-p> <C-u> upload file",

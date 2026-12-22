@@ -19,7 +19,10 @@ import (
 	"golang.org/x/term"
 )
 
-const DefaultPrefixKey byte = 0x10
+const (
+	DefaultPrefixKey    byte = 0x10
+	highlightFlushDelay      = 25 * time.Millisecond
+)
 
 type Config struct {
 	Connection    session.ConnectionConfig
@@ -56,6 +59,7 @@ type inputState int
 const (
 	inputNormal inputState = iota
 	inputAfterPrefix
+	inputSearch
 	inputYMODEMUploadPath
 	inputYMODEMTransfer
 	inputCancellingTransfer
@@ -66,6 +70,7 @@ type localAction int
 const (
 	actionHelp localAction = iota
 	actionInfo
+	actionSearch
 	actionYMODEMUpload
 	actionYMODEMDownload
 	actionQuit
@@ -79,6 +84,7 @@ type localCommand struct {
 }
 
 var localCommands = []localCommand{
+	{keys: "/", label: "/", description: "highlight matching output", action: actionSearch},
 	{keys: "iI", label: "i", description: "show connection configuration", action: actionInfo},
 	{keys: "hH?", label: "h", description: "show this help", action: actionHelp},
 	{keys: "\x15", label: "<C-u>", description: "upload file with YMODEM", action: actionYMODEMUpload},
@@ -158,9 +164,14 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 	defer progress.endLine(f.cfg.Local)
 	var path pathPrompt
 	var lastUploadPath string
+	var search searchPrompt
+	var activeSearchQuery string
 	escapeTimer := time.NewTimer(time.Hour)
 	escapeTimer.Stop()
 	defer escapeTimer.Stop()
+	highlightFlushTimer := time.NewTimer(time.Hour)
+	highlightFlushTimer.Stop()
+	defer highlightFlushTimer.Stop()
 	cancelSelection := func() {
 		ymodemMode = false
 		state = inputNormal
@@ -173,6 +184,8 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 		if state == inputYMODEMUploadPath {
 			path.clearCandidates(f.cfg.Local)
 			fmt.Fprint(f.cfg.Local, "\x1b[?2004l")
+		} else if state == inputSearch && !bar.isActive() {
+			fmt.Fprint(f.cfg.Local, "\r\n")
 		}
 	}()
 	requestRead := func() {
@@ -188,12 +201,49 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 		deviceOutput = chopTerminalOutput(deviceOutput)
 	}
 	chopped, _ := deviceOutput.(*chopWriter)
+	highlighter := newHighlightWriter(deviceOutput)
+	deviceOutput = highlighter
 	if f.cfg.TimeFormat != "" {
 		deviceOutput = linetime.NewWriter(deviceOutput, f.cfg.TimeFormat)
 	}
 
 	if f.cfg.Hexdump {
 		deviceOutput = &hexWriter{dst: deviceOutput}
+	}
+
+	applySearchQuery := func(query string) error {
+		highlightFlushTimer.Stop()
+		return highlighter.SetQuery(query)
+	}
+	syncSearchBar := func() error {
+		if state == inputSearch {
+			return bar.setSearch(state, statusSearch{
+				activeQuery: activeSearchQuery,
+				input:       search.text(),
+				cursor:      search.cursor,
+				allSelected: search.allSelected,
+			})
+		}
+		return bar.setSearch(state, statusSearch{activeQuery: activeSearchQuery})
+	}
+	renderLocalSearchPrompt := func() {
+		fmt.Fprintf(f.cfg.Local, "\r\x1b[2K%s%s", localColor("Search (/): ", localInfoColor), search.text())
+	}
+	cancelSearch := func() error {
+		escapeTimer.Stop()
+		search.clearPending()
+		if err := applySearchQuery(activeSearchQuery); err != nil {
+			return err
+		}
+		state = inputNormal
+		if err := syncSearchBar(); err != nil {
+			return err
+		}
+		if !bar.isActive() {
+			fmt.Fprint(f.cfg.Local, "\r\n")
+			printLocalLine(f.cfg.Local, localColor("Search canceled", localWarningColor))
+		}
+		return nil
 	}
 
 	for {
@@ -215,6 +265,14 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 					cancelSelection()
 				}
 				path.pending = nil
+			} else if state == inputSearch && search.hasPendingBareEsc() {
+				if err := cancelSearch(); err != nil {
+					return err
+				}
+			}
+		case <-highlightFlushTimer.C:
+			if err := highlighter.Flush(); err != nil {
+				return fmt.Errorf("flush highlighted output: %w", err)
 			}
 		case event, ok := <-endpoint.Events():
 			if !ok {
@@ -234,6 +292,11 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 				}
 				if err := iox.WriteFull(deviceOutput, event.Data); err != nil {
 					return fmt.Errorf("write device output: %w", err)
+				}
+				if highlighter.HasPending() {
+					highlightFlushTimer.Reset(highlightFlushDelay)
+				} else {
+					highlightFlushTimer.Stop()
 				}
 			case session.YMODEMProgress:
 				progress.render(f.cfg.Local, event)
@@ -281,9 +344,21 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						return err
 					}
 				} else if command, ok := findLocalCommand(result.b); ok {
-					// Local commands finish on a fresh display line.
-					chopped.resetLine()
+					if command.action != actionSearch || !bar.isActive() {
+						// Local commands writing to the scroll region finish on a fresh display line.
+						chopped.resetLine()
+					}
 					switch command.action {
+					case actionSearch:
+						search.begin(activeSearchQuery)
+						state = inputSearch
+						if err := syncSearchBar(); err != nil {
+							return err
+						}
+						if !bar.isActive() {
+							fmt.Fprint(f.cfg.Local, "\r\n")
+							renderLocalSearchPrompt()
+						}
 					case actionInfo:
 						cfg := f.cfg.Connection
 						printLocalLine(f.cfg.Local, "")
@@ -323,6 +398,59 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 				} else {
 					if err := endpoint.Send(ctx, []byte{f.cfg.PrefixKey, result.b}); err != nil && !errors.Is(err, session.ErrDisconnected) {
 						return err
+					}
+				}
+			case inputSearch:
+				if search.hasPendingBareEsc() && result.b != '[' && result.b != 'O' {
+					if err := cancelSearch(); err != nil {
+						return err
+					}
+					if result.b == f.cfg.PrefixKey {
+						state = inputAfterPrefix
+					} else if err := endpoint.Send(ctx, []byte{result.b}); err != nil && !errors.Is(err, session.ErrDisconnected) {
+						return err
+					}
+					requestRead()
+					continue
+				}
+				res := search.feed(result.b)
+				escapeTimer.Stop()
+				if res.pendingEsc {
+					escapeTimer.Reset(100 * time.Millisecond)
+				}
+				switch {
+				case res.cancel:
+					if err := cancelSearch(); err != nil {
+						return err
+					}
+				case res.submit:
+					activeSearchQuery = search.text()
+					if err := applySearchQuery(activeSearchQuery); err != nil {
+						return err
+					}
+					state = inputNormal
+					if err := syncSearchBar(); err != nil {
+						return err
+					}
+					if !bar.isActive() {
+						fmt.Fprint(f.cfg.Local, "\r\n")
+						if activeSearchQuery == "" {
+							printLocalLine(f.cfg.Local, localColor("Highlight cleared", localMutedColor))
+						} else {
+							printLocalLine(f.cfg.Local, localColor(fmt.Sprintf("Highlight: %s", activeSearchQuery), localInfoColor))
+						}
+					}
+				case !res.pendingEsc:
+					if res.changed {
+						if err := applySearchQuery(search.text()); err != nil {
+							return err
+						}
+					}
+					if err := syncSearchBar(); err != nil {
+						return err
+					}
+					if !bar.isActive() && res.changed {
+						renderLocalSearchPrompt()
 					}
 				}
 			case inputYMODEMUploadPath:
@@ -401,8 +529,8 @@ func printHelp(w io.Writer) {
 		printLocalLine(w, fmt.Sprintf("  <C-p> %-8s %s", command.label, command.description))
 	}
 	printLocalLine(w, "  <C-p> <C-p>    send <C-p>")
-	printLocalLine(w, "  Esc            cancel file selection or transfer")
-	printLocalLine(w, "  <C-c>          clear the entire upload path during file selection")
+	printLocalLine(w, "  Esc            cancel search, file selection, or transfer")
+	printLocalLine(w, "  <C-c>          clear search keyword or upload path during input")
 	printLocalLine(w, "  Tab / ↑↓       complete or select upload path")
 }
 
