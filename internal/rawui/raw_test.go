@@ -505,8 +505,8 @@ func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
 		return strings.Contains(output.String(), "WARN "+defaultHighlightSeq+"err"+resetSGRSeq)
 	})
 
-	// Empty Enter clears highlighting cleanly.
-	if _, err := inputWriter.Write([]byte{DefaultPrefixKey, '/', 0x03, '\r'}); err != nil {
+	// Re-open search (starts empty) and hit Enter immediately to clear highlighting cleanly.
+	if _, err := inputWriter.Write([]byte{DefaultPrefixKey, '/', '\r'}); err != nil {
 		t.Fatal(err)
 	}
 	waitForCondition(t, func() bool {

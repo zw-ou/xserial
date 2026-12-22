@@ -14,19 +14,15 @@ type searchFeedResult struct {
 
 // searchPrompt owns local keyword editing for RawUI search mode.
 type searchPrompt struct {
-	line        []rune
-	cursor      int
-	allSelected bool
-	previous    string
-	pending     []byte
-	utf8Buf     []byte
+	line    []rune
+	cursor  int
+	pending []byte
+	utf8Buf []byte
 }
 
-func (p *searchPrompt) begin(current string) {
-	p.previous = current
-	p.line = []rune(current)
-	p.cursor = len(p.line)
-	p.allSelected = len(p.line) > 0
+func (p *searchPrompt) reset() {
+	p.line = nil
+	p.cursor = 0
 	p.pending = p.pending[:0]
 	p.utf8Buf = p.utf8Buf[:0]
 }
@@ -71,23 +67,15 @@ func (p *searchPrompt) feed(b byte) searchFeedResult {
 	switch b {
 	case '\r', '\n':
 		p.utf8Buf = p.utf8Buf[:0]
-		p.allSelected = false
 		return searchFeedResult{submit: true}
 	case 0x03, 0x15: // Ctrl-C / Ctrl-U clears the entire keyword.
 		p.utf8Buf = p.utf8Buf[:0]
-		hadContent := len(p.line) > 0 || p.allSelected
+		hadContent := len(p.line) > 0
 		p.line = nil
 		p.cursor = 0
-		p.allSelected = false
 		return searchFeedResult{changed: hadContent}
 	case 0x7f, '\b':
 		p.utf8Buf = p.utf8Buf[:0]
-		if p.allSelected {
-			p.line = nil
-			p.cursor = 0
-			p.allSelected = false
-			return searchFeedResult{changed: true}
-		}
 		if p.cursor > 0 {
 			p.line = append(p.line[:p.cursor-1], p.line[p.cursor:]...)
 			p.cursor--
@@ -96,22 +84,18 @@ func (p *searchPrompt) feed(b byte) searchFeedResult {
 		return searchFeedResult{}
 	case 0x01: // Ctrl-A
 		p.utf8Buf = p.utf8Buf[:0]
-		p.allSelected = false
 		p.cursor = 0
 		return searchFeedResult{}
 	case 0x05: // Ctrl-E
 		p.utf8Buf = p.utf8Buf[:0]
-		p.allSelected = false
 		p.cursor = len(p.line)
 		return searchFeedResult{}
 	case 0x02: // Ctrl-B
 		p.utf8Buf = p.utf8Buf[:0]
-		p.allSelected = false
 		p.cursor = max(0, p.cursor-1)
 		return searchFeedResult{}
 	case 0x06: // Ctrl-F
 		p.utf8Buf = p.utf8Buf[:0]
-		p.allSelected = false
 		p.cursor = min(len(p.line), p.cursor+1)
 		return searchFeedResult{}
 	default:
@@ -128,14 +112,8 @@ func (p *searchPrompt) feed(b byte) searchFeedResult {
 		if !unicode.IsPrint(r) {
 			return searchFeedResult{}
 		}
-		if p.allSelected {
-			p.line = []rune{r}
-			p.cursor = 1
-			p.allSelected = false
-		} else {
-			p.line = append(p.line[:p.cursor], append([]rune{r}, p.line[p.cursor:]...)...)
-			p.cursor++
-		}
+		p.line = append(p.line[:p.cursor], append([]rune{r}, p.line[p.cursor:]...)...)
+		p.cursor++
 		return searchFeedResult{changed: true}
 	}
 }
@@ -143,32 +121,14 @@ func (p *searchPrompt) feed(b byte) searchFeedResult {
 func (p *searchPrompt) handleEscapeSequence(seq string) searchFeedResult {
 	switch seq {
 	case "\x1b[D", "\x1bOD":
-		if p.allSelected {
-			p.allSelected = false
-			p.cursor = 0
-		} else {
-			p.cursor = max(0, p.cursor-1)
-		}
+		p.cursor = max(0, p.cursor-1)
 	case "\x1b[C", "\x1bOC":
-		if p.allSelected {
-			p.allSelected = false
-			p.cursor = len(p.line)
-		} else {
-			p.cursor = min(len(p.line), p.cursor+1)
-		}
+		p.cursor = min(len(p.line), p.cursor+1)
 	case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~":
-		p.allSelected = false
 		p.cursor = 0
 	case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~":
-		p.allSelected = false
 		p.cursor = len(p.line)
 	case "\x1b[3~":
-		if p.allSelected {
-			p.line = nil
-			p.cursor = 0
-			p.allSelected = false
-			return searchFeedResult{changed: true}
-		}
 		if p.cursor < len(p.line) {
 			p.line = append(p.line[:p.cursor], p.line[p.cursor+1:]...)
 			return searchFeedResult{changed: true}

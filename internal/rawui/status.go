@@ -52,7 +52,6 @@ type statusSearch struct {
 	activeQuery string
 	input       string
 	cursor      int
-	allSelected bool
 }
 
 func NewStatusBar(output, local *os.File, traffic func() (tx, rx uint64)) *StatusBar {
@@ -346,30 +345,20 @@ func (b *StatusBar) searchView(width int) string {
 	runes := []rune(sanitizeSingleLine(b.search.input))
 	cursor := max(0, min(b.search.cursor, len(runes)))
 
-	var leftPlain, leftStyled string
-	if b.search.allSelected && len(runes) > 0 {
-		visible := ansi.Truncate(string(runes), room, "")
-		leftPlain = "/ " + visible
-		if b.color {
-			prefix := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render("/ ")
-			selected := lipgloss.NewStyle().Foreground(lipgloss.Color("#F8FAFC")).Background(lipgloss.Color("#334155")).Render(visible)
-			leftStyled = prefix + selected
-		}
-	} else {
-		textRoom := max(0, room-1)
-		start := 0
-		for start < cursor && ansi.StringWidth(string(runes[start:cursor])) > textRoom {
-			start++
-		}
-		before := string(runes[start:cursor])
-		after := ansi.Truncate(string(runes[cursor:]), max(0, textRoom-ansi.StringWidth(before)), "")
-		leftPlain = "/ " + before + "▏" + after
-		if b.color {
-			prefix := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render("/ ")
-			queryStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB"))
-			cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true)
-			leftStyled = prefix + queryStyle.Render(before) + cursorStyle.Render("▏") + queryStyle.Render(after)
-		}
+	textRoom := max(0, room-1)
+	start := 0
+	for start < cursor && ansi.StringWidth(string(runes[start:cursor])) > textRoom {
+		start++
+	}
+	before := string(runes[start:cursor])
+	after := ansi.Truncate(string(runes[cursor:]), max(0, textRoom-ansi.StringWidth(before)), "")
+	leftPlain := "/ " + before + "▏" + after
+	var leftStyled string
+	if b.color {
+		prefix := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render("/ ")
+		queryStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB"))
+		cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true)
+		leftStyled = prefix + queryStyle.Render(before) + cursorStyle.Render("▏") + queryStyle.Render(after)
 	}
 
 	gap := ""

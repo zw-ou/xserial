@@ -11,7 +11,7 @@ func feedSearchBytes(p *searchPrompt, input []byte) (last searchFeedResult) {
 
 func TestSearchPromptEditingAndNavigation(t *testing.T) {
 	var p searchPrompt
-	p.begin("")
+	p.reset()
 	res := feedSearchBytes(&p, []byte("err"))
 	if !res.changed || p.text() != "err" || p.cursor != 3 {
 		t.Fatalf("after typing 'err': res=%+v text=%q cursor=%d", res, p.text(), p.cursor)
@@ -28,7 +28,7 @@ func TestSearchPromptEditingAndNavigation(t *testing.T) {
 		t.Fatalf("after delete: res=%+v text=%q", res, p.text())
 	}
 
-	// UTF-8 multi-byte input + Home + Backspace
+	// UTF-8 multi-byte input + Backspace
 	res = feedSearchBytes(&p, []byte("警"))
 	if !res.changed || p.text() != "erX警" {
 		t.Fatalf("after UTF-8 input: res=%+v text=%q", res, p.text())
@@ -52,32 +52,16 @@ func TestSearchPromptEditingAndNavigation(t *testing.T) {
 	}
 }
 
-func TestSearchPromptPreselectedAndEscape(t *testing.T) {
+func TestSearchPromptResetStartsEmptyAndEscape(t *testing.T) {
 	var p searchPrompt
-	p.begin("old")
-	if !p.allSelected || p.text() != "old" {
-		t.Fatalf("begin() state: allSelected=%v text=%q", p.allSelected, p.text())
-	}
-
-	// Typing replaces preselected keyword.
-	res := p.feed('n')
-	if !res.changed || p.allSelected || p.text() != "n" {
-		t.Fatalf("replace preselected: res=%+v allSelected=%v text=%q", res, p.allSelected, p.text())
-	}
-
-	// Re-open with existing keyword and move right to deselect without clearing.
-	p.begin("keep")
-	feedSearchBytes(&p, []byte("\x1b[C"))
-	if p.allSelected {
-		t.Fatal("expected arrow right to clear allSelected")
-	}
-	p.feed('!')
-	if p.text() != "keep!" {
-		t.Fatalf("expected append after deselect, got %q", p.text())
+	feedSearchBytes(&p, []byte("old"))
+	p.reset()
+	if p.text() != "" || p.cursor != 0 {
+		t.Fatalf("reset() state: text=%q cursor=%d", p.text(), p.cursor)
 	}
 
 	// Bare Esc triggers pendingEsc.
-	res = p.feed(0x1b)
+	res := p.feed(0x1b)
 	if !res.pendingEsc || !p.hasPendingBareEsc() {
 		t.Fatalf("expected pendingEsc on bare Esc, got %+v", res)
 	}

@@ -221,7 +221,6 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 				activeQuery: activeSearchQuery,
 				input:       search.text(),
 				cursor:      search.cursor,
-				allSelected: search.allSelected,
 			})
 		}
 		return bar.setSearch(state, statusSearch{activeQuery: activeSearchQuery})
@@ -347,7 +346,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 					}
 					switch command.action {
 					case actionSearch:
-						search.begin(activeSearchQuery)
+						search.reset()
 						state = inputSearch
 						if err := syncSearchBar(); err != nil {
 							return err
