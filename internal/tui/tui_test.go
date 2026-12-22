@@ -686,6 +686,62 @@ func TestTerminalSendErrorIsReported(t *testing.T) {
 	}
 }
 
+type nonConfigurableEndpoint struct {
+	events chan middleware.Event
+}
+
+func (e *nonConfigurableEndpoint) Events() <-chan middleware.Event                   { return e.events }
+func (e *nonConfigurableEndpoint) Send(context.Context, []byte) error                { return nil }
+func (e *nonConfigurableEndpoint) StartYMODEMUpload(context.Context, string) error   { return nil }
+func (e *nonConfigurableEndpoint) StartYMODEMDownload(context.Context, string) error { return nil }
+func (e *nonConfigurableEndpoint) CancelTransfer()                                   {}
+func (e *nonConfigurableEndpoint) Quit()                                             {}
+
+func TestApplyConfigurationWithoutConfigurableEndpointDoesNotPanic(t *testing.T) {
+	endpoint := &nonConfigurableEndpoint{events: make(chan middleware.Event, 1)}
+	m := newModel(endpoint, Config{PortName: "/dev/test0", Baud: 115200, Frame: "8,N,1"})
+	m.configuration = configurationState{
+		mode:  configurationBaud,
+		draft: middleware.ConnectionConfig{PortName: "/dev/test0", BaudRate: 921600, DataBits: 8, Parity: "none", StopBits: "1"},
+	}
+
+	cmd := m.applyConfiguration()
+	if cmd != nil {
+		t.Fatalf("applyConfiguration returned non-nil cmd %v, want nil", cmd)
+	}
+	if m.configuration.applying {
+		t.Fatal("applying remained true for non-configurable endpoint")
+	}
+	if m.configuration.err == nil || !strings.Contains(m.status, "does not support runtime configuration") {
+		t.Fatalf("err=%v status=%q, want unsupported configuration message", m.configuration.err, m.status)
+	}
+}
+
+func TestConnectionFrameNormalizesParityAndPreservesFallback(t *testing.T) {
+	cases := []struct {
+		name         string
+		cfg          Config
+		wantDataBits int
+		wantParity   string
+		wantStopBits string
+	}{
+		{name: "empty defaults", cfg: Config{}, wantDataBits: 8, wantParity: "none", wantStopBits: "1"},
+		{name: "shorthand frame", cfg: Config{Frame: "7,e,2"}, wantDataBits: 7, wantParity: "even", wantStopBits: "2"},
+		{name: "invalid frame parity falls back to none", cfg: Config{Frame: "8,bogus,1"}, wantDataBits: 8, wantParity: "none", wantStopBits: "1"},
+		{name: "explicit parity overrides frame", cfg: Config{Frame: "8,E,1", Parity: "O"}, wantDataBits: 8, wantParity: "odd", wantStopBits: "1"},
+		{name: "invalid explicit parity falls back to none", cfg: Config{Frame: "8,E,1", Parity: "invalid"}, wantDataBits: 8, wantParity: "none", wantStopBits: "1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dataBits, parity, stopBits := connectionFrame(tc.cfg)
+			if dataBits != tc.wantDataBits || parity != tc.wantParity || stopBits != tc.wantStopBits {
+				t.Fatalf("connectionFrame(%+v) = (%d, %q, %q), want (%d, %q, %q)",
+					tc.cfg, dataBits, parity, stopBits, tc.wantDataBits, tc.wantParity, tc.wantStopBits)
+			}
+		})
+	}
+}
+
 func sendTerminalKey(t *testing.T, m *model, key tea.Key) {
 	t.Helper()
 	_, command := m.Update(tea.KeyPressMsg(key))

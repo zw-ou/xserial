@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/ZhiWei-Ou/xserial/internal/serialcfg"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -72,14 +73,14 @@ func connectionFrame(cfg Config) (dataBits int, parity, stopBits string) {
 		if parsed, err := strconv.Atoi(strings.TrimSpace(fields[0])); err == nil {
 			dataBits = parsed
 		}
-		parity = parityName(fields[1])
+		parity = normalizeParity(fields[1])
 		stopBits = strings.TrimSpace(fields[2])
 	}
 	if cfg.DataBits > 0 {
 		dataBits = cfg.DataBits
 	}
 	if cfg.Parity != "" {
-		parity = parityName(cfg.Parity)
+		parity = normalizeParity(cfg.Parity)
 	}
 	if cfg.StopBits != "" {
 		stopBits = cfg.StopBits
@@ -87,36 +88,12 @@ func connectionFrame(cfg Config) (dataBits int, parity, stopBits string) {
 	return dataBits, parity, stopBits
 }
 
-func parityName(value string) string {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "N", "NONE":
-		return "none"
-	case "O", "ODD":
-		return "odd"
-	case "E", "EVEN":
-		return "even"
-	case "M", "MARK":
-		return "mark"
-	case "S", "SPACE":
-		return "space"
-	default:
+func normalizeParity(value string) string {
+	parity, err := serialcfg.NormalizeParity(value)
+	if err != nil {
 		return "none"
 	}
-}
-
-func parityCode(value string) string {
-	switch parityName(value) {
-	case "odd":
-		return "O"
-	case "even":
-		return "E"
-	case "mark":
-		return "M"
-	case "space":
-		return "S"
-	default:
-		return "N"
-	}
+	return parity
 }
 
 func (m *model) currentConnectionConfig() middleware.ConnectionConfig {
@@ -382,7 +359,14 @@ func (m *model) handleConfigurationClick(msg configurationClickMsg) tea.Cmd {
 }
 
 func (m *model) applyConfiguration() tea.Cmd {
-	configurable := m.endpoint.(configurableEndpoint)
+	configurable, ok := m.endpoint.(configurableEndpoint)
+	if !ok {
+		err := errors.New("this session does not support runtime configuration")
+		m.configuration.applying = false
+		m.configuration.err = err
+		m.status = "This session does not support runtime configuration"
+		return nil
+	}
 	cfg := m.configuration.draft
 	m.configuration.applying = true
 	m.configuration.err = nil
