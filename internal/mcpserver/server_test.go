@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,60 +12,103 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type testCaller struct{}
+type testService struct {
+	mu        sync.Mutex
+	connected []debugsession.Identity
+	rejected  []debugsession.RejectedTool
+}
 
-func (testCaller) Call(_ context.Context, op string, input, output any) error {
-	switch op {
-	case "send":
-		if input.(debugsession.SendInput).Data == "lost" {
-			return io.EOF
-		}
-		out := output.(*debugsession.SendResult)
-		*out = debugsession.SendResult{SessionID: "s", Cursor: "s:0", Delivery: "unknown"}
-		return &debugsession.Fault{Code: "device_error", Message: "partial write"}
-	case "read":
-		out := output.(*debugsession.ReadResult)
-		*out = debugsession.ReadResult{SessionID: "s", Output: "root@board:~# ", Bytes: 14, NextCursor: "s:14", Reason: "idle", State: "connected"}
-	case "search":
-		in := input.(debugsession.SearchInput)
-		out := output.(*debugsession.SearchResult)
-		*out = debugsession.SearchResult{
-			SessionID:    in.SessionID,
-			Matches:      []debugsession.SearchMatch{{Cursor: "s:4", Line: "panic: oops"}},
-			TotalMatches: 1,
-			ScannedBytes: 64,
-			StartCursor:  "s:0",
-			EndCursor:    "s:64",
-			State:        "connected",
-		}
-	case "ymodem":
-		in := input.(debugsession.YMODEMInput)
-		out := output.(*debugsession.YMODEMResult)
-		if in.Action == "cancel" && in.TransferID == "missing" {
-			return &debugsession.Fault{Code: "not_found", Message: "transfer not found"}
-		}
-		*out = debugsession.YMODEMResult{
-			SessionID: in.SessionID,
-			TransferStatus: debugsession.TransferStatus{
-				TransferID:   "tx-1",
-				Direction:    "upload",
-				State:        "succeeded",
-				Path:         in.Path,
-				WrittenBytes: 256,
-				TotalBytes:   256,
-				Percent:      100,
-				CRC32:        "01020304",
-				PostCursor:   "s:64",
-			},
-		}
+func (s *testService) Status(_ context.Context) (debugsession.StatusResult, error) {
+	return debugsession.StatusResult{}, nil
+}
+
+func (s *testService) Send(_ context.Context, in debugsession.SendInput) (debugsession.SendResult, error) {
+	if in.Data == "lost" {
+		return debugsession.SendResult{}, io.EOF
 	}
+	return debugsession.SendResult{SessionID: "s", Cursor: "s:0", Delivery: "unknown"}, &debugsession.Fault{Code: "device_error", Message: "partial write"}
+}
+
+func (s *testService) Read(_ context.Context, _ debugsession.ReadInput) (debugsession.ReadResult, error) {
+	return debugsession.ReadResult{SessionID: "s", Output: "root@board:~# ", Bytes: 14, NextCursor: "s:14", Reason: "idle", State: "connected"}, nil
+}
+
+func (s *testService) Search(_ context.Context, in debugsession.SearchInput) (debugsession.SearchResult, error) {
+	return debugsession.SearchResult{
+		SessionID:    in.SessionID,
+		Matches:      []debugsession.SearchMatch{{Cursor: "s:4", Line: "panic: oops"}},
+		TotalMatches: 1,
+		ScannedBytes: 64,
+		StartCursor:  "s:0",
+		EndCursor:    "s:64",
+		State:        "connected",
+	}, nil
+}
+
+func (s *testService) YMODEM(_ context.Context, in debugsession.YMODEMInput) (debugsession.YMODEMResult, error) {
+	if in.Action == "cancel" && in.TransferID == "missing" {
+		return debugsession.YMODEMResult{}, &debugsession.Fault{Code: "not_found", Message: "transfer not found"}
+	}
+	return debugsession.YMODEMResult{
+		SessionID: in.SessionID,
+		TransferStatus: debugsession.TransferStatus{
+			TransferID:   "tx-1",
+			Direction:    "upload",
+			State:        "succeeded",
+			Path:         in.Path,
+			WrittenBytes: 256,
+			TotalBytes:   256,
+			Percent:      100,
+			CRC32:        "01020304",
+			PostCursor:   "s:64",
+		},
+	}, nil
+}
+
+func (s *testService) ClientConnected(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.connected = append(s.connected, debugsession.RequestIdentity(ctx))
 	return nil
+}
+
+func (s *testService) ToolRejected(_ context.Context, rejected debugsession.RejectedTool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rejected = append(s.rejected, rejected)
+	return nil
+}
+
+type serviceWithoutObserver struct {
+	testService
+}
+
+// Restrict serviceWithoutObserver to debugsession.Service only.
+type serviceOnly struct {
+	inner debugsession.Service
+}
+
+func (s serviceOnly) Status(ctx context.Context) (debugsession.StatusResult, error) {
+	return s.inner.Status(ctx)
+}
+func (s serviceOnly) Read(ctx context.Context, in debugsession.ReadInput) (debugsession.ReadResult, error) {
+	return s.inner.Read(ctx, in)
+}
+func (s serviceOnly) Send(ctx context.Context, in debugsession.SendInput) (debugsession.SendResult, error) {
+	return s.inner.Send(ctx, in)
+}
+func (s serviceOnly) Search(ctx context.Context, in debugsession.SearchInput) (debugsession.SearchResult, error) {
+	return s.inner.Search(ctx, in)
+}
+func (s serviceOnly) YMODEM(ctx context.Context, in debugsession.YMODEMInput) (debugsession.YMODEMResult, error) {
+	return s.inner.YMODEM(ctx, in)
 }
 
 func TestMCPToolsSchemasResultsAndWriteFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	server := New("test", testCaller{})
+	svc := &testService{}
+	server := New("test", svc)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
 	if err != nil {
@@ -77,6 +121,18 @@ func TestMCPToolsSchemasResultsAndWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer session.Close()
+
+	svc.mu.Lock()
+	connectedCount := len(svc.connected)
+	var connectedID debugsession.Identity
+	if connectedCount > 0 {
+		connectedID = svc.connected[0]
+	}
+	svc.mu.Unlock()
+	if connectedCount != 1 || connectedID.ClientID == "" || connectedID.RequestID == "" {
+		t.Fatalf("connected = %d (%+v), want 1 with identity", connectedCount, connectedID)
+	}
+
 	tools, err := session.ListTools(ctx, &mcp.ListToolsParams{})
 	if err != nil {
 		t.Fatal(err)
@@ -192,5 +248,39 @@ func TestMCPToolsSchemasResultsAndWriteFailure(t *testing.T) {
 	invalidYMODEM, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "serial_ymodem", Arguments: map[string]any{"session_id": "s"}})
 	if err == nil && !invalidYMODEM.IsError {
 		t.Fatal("missing action accepted for serial_ymodem")
+	}
+
+	svc.mu.Lock()
+	rejected := append([]debugsession.RejectedTool(nil), svc.rejected...)
+	svc.mu.Unlock()
+	if len(rejected) != 3 || rejected[0].Operation != "read" || rejected[1].Operation != "search" || rejected[1].SessionID != "s" || rejected[2].Operation != "ymodem" {
+		t.Fatalf("rejected = %+v", rejected)
+	}
+}
+
+func TestMCPServerWithoutObserver(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	server := New("test", serviceOnly{&testService{}})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer serverSession.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "coding-agent", Version: "test"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "serial_read", Arguments: map[string]any{"session_id": "s"}})
+	if err != nil || res.IsError {
+		t.Fatalf("read without observer = %+v, %v", res, err)
+	}
+	invalid, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "serial_read", Arguments: map[string]any{}})
+	if err == nil && !invalid.IsError {
+		t.Fatal("missing session_id accepted")
 	}
 }

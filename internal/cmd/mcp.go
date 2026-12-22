@@ -27,8 +27,8 @@ func newMCPCommand() *cobra.Command {
 			defer cancel()
 			auditDone := make(chan struct{})
 			if !client.Started {
-				var checkpoint mcpdaemon.AuditResult
-				if err := client.Call(ctx, "audit", mcpdaemon.AuditInput{Now: true}, &checkpoint); err != nil {
+				checkpoint, err := client.Audit(ctx, mcpdaemon.AuditInput{Now: true})
+				if err != nil {
 					return err
 				}
 				go func() { defer close(auditDone); _ = client.FollowAudit(ctx, checkpoint.Next, cmd.ErrOrStderr()) }()
@@ -61,8 +61,8 @@ func newMCPCommand() *cobra.Command {
 				return err
 			}
 			defer client.Close()
-			var status debugsession.StatusResult
-			if err := client.Call(cmd.Context(), "status", struct{}{}, &status); err != nil {
+			status, err := client.Status(cmd.Context())
+			if err != nil {
 				return err
 			}
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(struct {

@@ -14,7 +14,11 @@ import (
 	"time"
 
 	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/mcpserver"
+)
+
+var (
+	_ debugsession.Service        = (*Client)(nil)
+	_ debugsession.ClientObserver = (*Client)(nil)
 )
 
 type Request struct {
@@ -88,7 +92,57 @@ func connectEndpoint(ctx context.Context, meta metadata) (*Client, error) {
 
 func (c *Client) Close() error { return c.rpc.Close() }
 
-func (c *Client) Call(ctx context.Context, operation string, input, output any) error {
+func (c *Client) Status(ctx context.Context) (debugsession.StatusResult, error) {
+	var out debugsession.StatusResult
+	err := c.call(ctx, "status", struct{}{}, &out)
+	return out, err
+}
+
+func (c *Client) Read(ctx context.Context, in debugsession.ReadInput) (debugsession.ReadResult, error) {
+	var out debugsession.ReadResult
+	err := c.call(ctx, "read", in, &out)
+	return out, err
+}
+
+func (c *Client) Send(ctx context.Context, in debugsession.SendInput) (debugsession.SendResult, error) {
+	var out debugsession.SendResult
+	err := c.call(ctx, "send", in, &out)
+	return out, err
+}
+
+func (c *Client) Search(ctx context.Context, in debugsession.SearchInput) (debugsession.SearchResult, error) {
+	var out debugsession.SearchResult
+	err := c.call(ctx, "search", in, &out)
+	return out, err
+}
+
+func (c *Client) YMODEM(ctx context.Context, in debugsession.YMODEMInput) (debugsession.YMODEMResult, error) {
+	var out debugsession.YMODEMResult
+	err := c.call(ctx, "ymodem", in, &out)
+	return out, err
+}
+
+func (c *Client) ClientConnected(ctx context.Context) error {
+	return c.call(ctx, "client_connected", struct{}{}, nil)
+}
+
+func (c *Client) ToolRejected(ctx context.Context, rejected debugsession.RejectedTool) error {
+	return c.call(ctx, "tool_rejected", rejected, nil)
+}
+
+func (c *Client) Audit(ctx context.Context, in AuditInput) (AuditResult, error) {
+	var out AuditResult
+	err := c.call(ctx, "audit", in, &out)
+	return out, err
+}
+
+func (c *Client) terminalStatus(ctx context.Context) (debugsession.Status, error) {
+	var out debugsession.Status
+	err := c.call(ctx, "status", struct{}{}, &out)
+	return out, err
+}
+
+func (c *Client) call(ctx context.Context, operation string, input, output any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -96,7 +150,7 @@ func (c *Client) Call(ctx context.Context, operation string, input, output any) 
 	if err != nil {
 		return err
 	}
-	identity := mcpserver.RequestIdentity(ctx)
+	identity := debugsession.RequestIdentity(ctx)
 	req := Request{ClientID: identity.ClientID, RequestID: identity.RequestID, ID: c.sequence.Add(1), Operation: operation, Input: data}
 	var reply Reply
 	call := c.rpc.Go("Device.Call", req, &reply, make(chan *rpc.Call, 1))

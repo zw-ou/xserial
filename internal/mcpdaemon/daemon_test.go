@@ -21,6 +21,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+var _ mcpserver.Service = (*Client)(nil)
+
 type safeBuffer struct {
 	mu sync.Mutex
 	bytes.Buffer
@@ -130,8 +132,8 @@ func attached(t *testing.T, c *Client, count int) []debugsession.Status {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		var result debugsession.StatusResult
-		if err := c.Call(ctx, "status", struct{}{}, &result); err != nil {
+		result, err := c.Status(ctx)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if len(result.Sessions) == count {
@@ -245,14 +247,14 @@ func TestDiscoveryBothStartupOrdersMultipleTerminalsAndRestart(t *testing.T) {
 			client, stop := startTestDaemon(t, opts)
 			if !terminalFirst {
 				attached(t, client, 0)
-				if err := client.Call(context.Background(), "send", debugsession.SendInput{SessionID: "missing", Data: "x"}, nil); err == nil {
+				if _, err := client.Send(context.Background(), debugsession.SendInput{SessionID: "missing", Data: "x"}); err == nil {
 					t.Fatal("missing session accepted")
 				}
 				var fault *debugsession.Fault
-				if err := client.Call(context.Background(), "search", debugsession.SearchInput{SessionID: "missing", Pattern: "x"}, nil); !errors.As(err, &fault) || fault.Code != "no_session" {
+				if _, err := client.Search(context.Background(), debugsession.SearchInput{SessionID: "missing", Pattern: "x"}); !errors.As(err, &fault) || fault.Code != "no_session" {
 					t.Fatalf("search with no session = %v", err)
 				}
-				if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: "missing", Action: "wait"}, nil); !errors.As(err, &fault) || fault.Code != "no_session" {
+				if _, err := client.YMODEM(context.Background(), debugsession.YMODEMInput{SessionID: "missing", Action: "wait"}); !errors.As(err, &fault) || fault.Code != "no_session" {
 					t.Fatalf("ymodem with no session = %v", err)
 				}
 				terminal = startTerminal(t, opts, "one")
@@ -266,25 +268,26 @@ func TestDiscoveryBothStartupOrdersMultipleTerminalsAndRestart(t *testing.T) {
 				t.Fatalf("duplicate = %v", err)
 			}
 			id := terminal.session.Status().SessionID
-			var sent debugsession.SendResult
 			in := debugsession.SendInput{SessionID: id, Data: "01 03 00 00 00 02 C4 0B", Encoding: "hex"}
-			if err := client.Call(context.Background(), "send", in, &sent); err != nil {
+			sent, err := client.Send(context.Background(), in)
+			if err != nil {
 				t.Fatal(err)
 			}
 			zero := 0
 			readIn := debugsession.ReadInput{SessionID: id, Cursor: sent.Cursor, IdleMS: &zero}
-			var first, second debugsession.ReadResult
-			if err := client.Call(context.Background(), "read", readIn, &first); err != nil || first.Bytes != 9 {
+			first, err := client.Read(context.Background(), readIn)
+			if err != nil || first.Bytes != 9 {
 				t.Fatalf("read = %+v, %v", first, err)
 			}
 			if first.DataBase64 != "" || first.DataHex != "" {
 				t.Fatalf("default text read populated raw fields: %+v", first)
 			}
 			observer := connectWhenReady(t, opts)
-			if err := observer.Call(context.Background(), "read", readIn, &second); err != nil || first != second {
+			second, err := observer.Read(context.Background(), readIn)
+			if err != nil || first != second {
 				t.Fatalf("observer = %+v, %v", second, err)
 			}
-			if err := observer.Call(context.Background(), "send", in, &sent); err != nil {
+			if _, err := observer.Send(context.Background(), in); err != nil {
 				t.Fatal("second client cannot send:", err)
 			}
 			stop()
@@ -297,7 +300,8 @@ func TestDiscoveryBothStartupOrdersMultipleTerminalsAndRestart(t *testing.T) {
 				t.Fatal("daemon restart changed terminal identity")
 			}
 			readIn.WaitMS = &zero
-			if err := client.Call(context.Background(), "read", readIn, &second); err != nil || second.Bytes < first.Bytes {
+			second, err = client.Read(context.Background(), readIn)
+			if err != nil || second.Bytes < first.Bytes {
 				t.Fatalf("history lost: %+v, %v", second, err)
 			}
 			terminal.stop()
@@ -465,29 +469,29 @@ func TestSearchAndYMODEMRoutingDetachedAndWaitCancel(t *testing.T) {
 	id := terminal.session.Status().SessionID
 
 	var fault *debugsession.Fault
-	if err := client.Call(context.Background(), "search", debugsession.SearchInput{SessionID: "other", Pattern: "x"}, nil); !errors.As(err, &fault) || fault.Code != "detached" {
+	if _, err := client.Search(context.Background(), debugsession.SearchInput{SessionID: "other", Pattern: "x"}); !errors.As(err, &fault) || fault.Code != "detached" {
 		t.Fatalf("search wrong session = %v", err)
 	}
-	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: "other", Action: "wait"}, nil); !errors.As(err, &fault) || fault.Code != "detached" {
+	if _, err := client.YMODEM(context.Background(), debugsession.YMODEMInput{SessionID: "other", Action: "wait"}); !errors.As(err, &fault) || fault.Code != "detached" {
 		t.Fatalf("ymodem wrong session = %v", err)
 	}
 
-	var up debugsession.YMODEMResult
-	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: id, Action: "upload", Path: "/tmp/slow.bin"}, &up); err != nil {
+	up, err := client.YMODEM(context.Background(), debugsession.YMODEMInput{SessionID: id, Action: "upload", Path: "/tmp/slow.bin"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if up.State != "running" || up.TransferID != "tx-slow" {
 		t.Fatalf("upload slow = %+v", up)
 	}
-	var waited debugsession.YMODEMResult
-	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: id, Action: "wait", TransferID: "tx-slow"}, &waited); err != nil {
+	waited, err := client.YMODEM(context.Background(), debugsession.YMODEMInput{SessionID: id, Action: "wait", TransferID: "tx-slow"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if waited.State != "running" || waited.TransferID != "tx-slow" {
 		t.Fatalf("wait = %+v", waited)
 	}
-	var canceled debugsession.YMODEMResult
-	if err := client.Call(context.Background(), "ymodem", debugsession.YMODEMInput{SessionID: id, Action: "cancel", TransferID: "tx-slow"}, &canceled); err != nil {
+	canceled, err := client.YMODEM(context.Background(), debugsession.YMODEMInput{SessionID: id, Action: "cancel", TransferID: "tx-slow"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if canceled.State != "canceled" || canceled.TransferID != "tx-slow" {
@@ -498,7 +502,7 @@ func TestSearchAndYMODEMRoutingDetachedAndWaitCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	attached(t, client, 0)
-	if err := client.Call(context.Background(), "search", debugsession.SearchInput{SessionID: id, Pattern: "x"}, nil); !errors.As(err, &fault) || fault.Code != "no_session" {
+	if _, err := client.Search(context.Background(), debugsession.SearchInput{SessionID: id, Pattern: "x"}); !errors.As(err, &fault) || fault.Code != "no_session" {
 		t.Fatalf("search after close = %v", err)
 	}
 }
@@ -511,11 +515,10 @@ func TestCanceledReadAndClosedPublicationKeepTerminalAlive(t *testing.T) {
 	status := terminal.session.Status()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := client.Call(ctx, "read", debugsession.ReadInput{SessionID: status.SessionID, Cursor: "now"}, nil); !errors.Is(err, context.Canceled) {
+	if _, err := client.Read(ctx, debugsession.ReadInput{SessionID: status.SessionID, Cursor: "now"}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	var sent debugsession.SendResult
-	if err := client.Call(context.Background(), "send", debugsession.SendInput{SessionID: status.SessionID, Data: "x"}, &sent); err != nil {
+	if _, err := client.Send(context.Background(), debugsession.SendInput{SessionID: status.SessionID, Data: "x"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := terminal.publication.Close(); err != nil {
@@ -619,5 +622,36 @@ func TestLockConcurrentAcquisitionAndRelease(t *testing.T) {
 	_ = file.Close()
 	if _, err := os.Stat(path); err != nil {
 		t.Fatal("lock inode was removed")
+	}
+}
+
+func TestSendPreservesCursorAndUnknownDeliveryOnTerminalIPCLoss(t *testing.T) {
+	opts := testOptions(t)
+	terminal := startTerminal(t, opts, "demo")
+	client, _ := startTestDaemon(t, opts)
+	attached(t, client, 1)
+
+	terminal.session.Received(1, []byte("hello"))
+	statuses, err := client.Status(context.Background())
+	if err != nil || len(statuses.Sessions) != 1 {
+		t.Fatalf("status = %+v, %v", statuses, err)
+	}
+	st := statuses.Sessions[0]
+	if st.Cursor == "" {
+		t.Fatal("expected non-empty cursor")
+	}
+
+	terminal.session.SetSender(func(ctx context.Context, _ uint64, _ []byte, _ func()) error {
+		terminal.publication.cancel()
+		<-ctx.Done()
+		return ctx.Err()
+	})
+
+	sent, err := client.Send(context.Background(), debugsession.SendInput{SessionID: st.SessionID, Data: "cmd\n"})
+	if err == nil {
+		t.Fatal("expected send error when terminal IPC drops")
+	}
+	if sent.SessionID != st.SessionID || sent.Cursor != st.Cursor || sent.Delivery != "unknown" {
+		t.Fatalf("sent = %+v, want session=%s cursor=%s delivery=unknown", sent, st.SessionID, st.Cursor)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/mcpserver"
 )
 
 type attachment struct {
@@ -83,8 +82,7 @@ func (r *router) scan(ctx context.Context) {
 			}
 			current = &attachment{client: client}
 		}
-		var status debugsession.Status
-		err = current.client.Call(probeCtx, "status", struct{}{}, &status)
+		status, err := current.client.terminalStatus(probeCtx)
 		cancel()
 		if ctx.Err() != nil {
 			if wasNew {
@@ -156,7 +154,7 @@ func (r *router) close() {
 	}
 }
 
-func (r *router) Call(ctx context.Context, op string, input, output any) (err error) {
+func (r *router) handle(ctx context.Context, op string, rawInput json.RawMessage) (any, error) {
 	if r.ctx != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
@@ -164,32 +162,34 @@ func (r *router) Call(ctx context.Context, op string, input, output any) (err er
 		defer stop()
 		defer cancel()
 	}
-	raw, err := json.Marshal(input)
-	if err != nil {
-		return err
+	switch op {
+	case "audit":
+		return r.handleAudit(ctx, rawInput)
+	case "tool_rejected":
+		return nil, r.handleToolRejected(ctx, rawInput)
 	}
-	if op == "audit" {
-		in, err := decode[AuditInput](raw)
-		if err != nil {
-			return err
+	return r.audited(ctx, op, func(fields *[]any) (any, error) {
+		switch op {
+		case "client_connected":
+			return nil, nil
+		case "status":
+			return r.handleStatus(ctx, fields)
+		case "send":
+			return r.handleSend(ctx, rawInput, fields)
+		case "read":
+			return r.handleRead(ctx, rawInput, fields)
+		case "search":
+			return r.handleSearch(ctx, rawInput, fields)
+		case "ymodem":
+			return r.handleYMODEM(ctx, rawInput, fields)
+		default:
+			return nil, &debugsession.Fault{Code: "invalid_argument", Message: "unsupported MCP operation"}
 		}
-		result, err := r.audit.read(ctx, in)
-		return errors.Join(err, assign(output, result))
-	}
-	identity := mcpserver.RequestIdentity(ctx)
-	if op == "tool_rejected" {
-		in, err := decode[mcpserver.RejectedTool](raw)
-		if err != nil {
-			return err
-		}
-		event := "mcp.tool_rejected"
-		switch in.Operation {
-		case "status", "read", "send", "search", "ymodem":
-			event = "mcp." + in.Operation
-		}
-		r.audit.event(event, "client_id", identity.ClientID, "request_id", identity.RequestID, "session_id", in.SessionID, "duration_ms", in.DurationMS, "result", "failed", "error", "invalid tool arguments or unknown tool")
-		return nil
-	}
+	})
+}
+
+func (r *router) audited(ctx context.Context, op string, fn func(fields *[]any) (any, error)) (out any, err error) {
+	identity := debugsession.RequestIdentity(ctx)
 	fields := []any{"client_id", identity.ClientID, "request_id", identity.RequestID}
 	started := time.Now()
 	defer func() {
@@ -204,122 +204,157 @@ func (r *router) Call(ctx context.Context, op string, input, output any) (err er
 		fields = append(fields, "duration_ms", time.Since(started).Milliseconds(), "result", result)
 		r.audit.event("mcp."+op, fields...)
 	}()
-	if err := ctx.Err(); err != nil {
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	return fn(&fields)
+}
+
+func (r *router) handleAudit(ctx context.Context, rawInput json.RawMessage) (AuditResult, error) {
+	in, err := decode[AuditInput](rawInput)
+	if err != nil {
+		return AuditResult{}, err
+	}
+	return r.audit.read(ctx, in)
+}
+
+func (r *router) handleToolRejected(ctx context.Context, rawInput json.RawMessage) error {
+	in, err := decode[debugsession.RejectedTool](rawInput)
+	if err != nil {
 		return err
 	}
-	switch op {
-	case "client_connected":
-		return nil
-	case "status":
-		r.scan(ctx)
-		result := debugsession.StatusResult{Sessions: []debugsession.Status{}}
-		r.mu.Lock()
-		for _, terminal := range r.terminals {
-			if terminal.status.SessionID != "" {
-				result.Sessions = append(result.Sessions, terminal.status)
-			}
-		}
-		r.mu.Unlock()
-		sort.Slice(result.Sessions, func(i, j int) bool { return result.Sessions[i].SessionID < result.Sessions[j].SessionID })
-		fields = append(fields, "sessions", len(result.Sessions))
-		return assign(output, result)
-	case "read", "send", "search", "ymodem":
-		var sessionID string
-		var ymodemIn debugsession.YMODEMInput
-		switch op {
-		case "send":
-			in, decodeErr := decode[debugsession.SendInput](raw)
-			if decodeErr != nil {
-				return decodeErr
-			}
-			sessionID = in.SessionID
-			data, _, decodeErr := debugsession.DecodeSend(in)
-			if decodeErr != nil {
-				return decodeErr
-			}
-			fields = append(fields, "bytes", len(data), "preview", data[:min(len(data), 256)], "truncated", len(data) > 256)
-		case "read":
-			in, decodeErr := decode[debugsession.ReadInput](raw)
-			if decodeErr != nil {
-				return decodeErr
-			}
-			sessionID = in.SessionID
-			fields = append(fields, "cursor", in.Cursor)
-		case "search":
-			in, decodeErr := decode[debugsession.SearchInput](raw)
-			if decodeErr != nil {
-				return decodeErr
-			}
-			sessionID = in.SessionID
-			mode := in.Mode
-			if mode == "" {
-				mode = "literal"
-			}
-			fields = append(fields, "mode", mode)
-		case "ymodem":
-			in, decodeErr := decode[debugsession.YMODEMInput](raw)
-			if decodeErr != nil {
-				return decodeErr
-			}
-			sessionID = in.SessionID
-			ymodemIn = in
-			fields = append(fields, "action", in.Action)
-		}
-		fields = append(fields, "session_id", sessionID)
-		client, port, cursor, empty := r.lookupTerminal(sessionID)
-		fields = append(fields, "port", port)
-		if client == nil {
-			if op == "ymodem" {
-				fields = append(fields, "path", ymodemIn.Path, "transfer_id", ymodemIn.TransferID)
-			}
-			if empty {
-				return &debugsession.Fault{Code: "no_session", Message: "no attached terminal sessions; connect with xserial <port> [cfg]"}
-			}
-			return &debugsession.Fault{Code: "detached", Message: "serial session is detached; refresh serial_status"}
-		}
-		switch op {
-		case "read":
-			var result debugsession.ReadResult
-			err = client.Call(ctx, op, input, &result)
-			fields = append(fields, "bytes", result.Bytes, "next_cursor", result.NextCursor, "reason", result.Reason, "skipped_bytes", result.SkippedBytes)
-			err = mapDisconnectedFault(ctx, err)
-			return errors.Join(err, assign(output, result))
-		case "search":
-			var result debugsession.SearchResult
-			err = client.Call(ctx, op, input, &result)
-			fields = append(fields, "matches", len(result.Matches), "total_matches", result.TotalMatches, "scanned_bytes", result.ScannedBytes)
-			err = mapDisconnectedFault(ctx, err)
-			return errors.Join(err, assign(output, result))
-		case "ymodem":
-			result := debugsession.YMODEMResult{SessionID: sessionID}
-			err = client.Call(ctx, op, input, &result)
-			path := result.Path
-			if path == "" {
-				path = ymodemIn.Path
-			}
-			transferID := result.TransferID
-			if transferID == "" {
-				transferID = ymodemIn.TransferID
-			}
-			fields = append(fields,
-				"path", path,
-				"transfer_id", transferID,
-				"state", result.State,
-				"written_bytes", result.WrittenBytes,
-				"total_bytes", result.TotalBytes,
-				"crc32", result.CRC32,
-				"post_cursor", result.PostCursor,
-			)
-			return errors.Join(err, assign(output, result))
-		default:
-			result := debugsession.SendResult{SessionID: sessionID, Cursor: cursor, Delivery: "unknown"}
-			err = client.Call(ctx, op, input, &result)
-			fields = append(fields, "cursor", result.Cursor, "delivery", result.Delivery)
-			return errors.Join(err, assign(output, result))
-		}
-	default:
-		return &debugsession.Fault{Code: "invalid_argument", Message: "unsupported MCP operation"}
+	identity := debugsession.RequestIdentity(ctx)
+	event := "mcp.tool_rejected"
+	switch in.Operation {
+	case "status", "read", "send", "search", "ymodem":
+		event = "mcp." + in.Operation
 	}
+	r.audit.event(event, "client_id", identity.ClientID, "request_id", identity.RequestID, "session_id", in.SessionID, "duration_ms", in.DurationMS, "result", "failed", "error", "invalid tool arguments or unknown tool")
+	return nil
+}
+
+func (r *router) handleStatus(ctx context.Context, fields *[]any) (debugsession.StatusResult, error) {
+	r.scan(ctx)
+	result := debugsession.StatusResult{Sessions: []debugsession.Status{}}
+	r.mu.Lock()
+	for _, terminal := range r.terminals {
+		if terminal.status.SessionID != "" {
+			result.Sessions = append(result.Sessions, terminal.status)
+		}
+	}
+	r.mu.Unlock()
+	sort.Slice(result.Sessions, func(i, j int) bool { return result.Sessions[i].SessionID < result.Sessions[j].SessionID })
+	*fields = append(*fields, "sessions", len(result.Sessions))
+	return result, nil
+}
+
+func (r *router) handleSend(ctx context.Context, rawInput json.RawMessage, fields *[]any) (debugsession.SendResult, error) {
+	in, err := decode[debugsession.SendInput](rawInput)
+	if err != nil {
+		return debugsession.SendResult{}, err
+	}
+	data, _, err := debugsession.DecodeSend(in)
+	if err != nil {
+		return debugsession.SendResult{}, err
+	}
+	*fields = append(*fields, "bytes", len(data), "preview", data[:min(len(data), 256)], "truncated", len(data) > 256, "session_id", in.SessionID)
+	client, cursor, err := r.requireTerminal(in.SessionID, fields)
+	if err != nil {
+		return debugsession.SendResult{}, err
+	}
+	result, err := client.Send(ctx, in)
+	if result.SessionID == "" {
+		result.SessionID = in.SessionID
+	}
+	if result.Cursor == "" {
+		result.Cursor = cursor
+	}
+	if result.Delivery == "" {
+		result.Delivery = "unknown"
+	}
+	*fields = append(*fields, "cursor", result.Cursor, "delivery", result.Delivery)
+	return result, err
+}
+
+func (r *router) handleRead(ctx context.Context, rawInput json.RawMessage, fields *[]any) (debugsession.ReadResult, error) {
+	in, err := decode[debugsession.ReadInput](rawInput)
+	if err != nil {
+		return debugsession.ReadResult{}, err
+	}
+	*fields = append(*fields, "cursor", in.Cursor, "session_id", in.SessionID)
+	client, _, err := r.requireTerminal(in.SessionID, fields)
+	if err != nil {
+		return debugsession.ReadResult{}, err
+	}
+	result, err := client.Read(ctx, in)
+	*fields = append(*fields, "bytes", result.Bytes, "next_cursor", result.NextCursor, "reason", result.Reason, "skipped_bytes", result.SkippedBytes)
+	return result, mapDisconnectedFault(ctx, err)
+}
+
+func (r *router) handleSearch(ctx context.Context, rawInput json.RawMessage, fields *[]any) (debugsession.SearchResult, error) {
+	in, err := decode[debugsession.SearchInput](rawInput)
+	if err != nil {
+		return debugsession.SearchResult{}, err
+	}
+	mode := in.Mode
+	if mode == "" {
+		mode = "literal"
+	}
+	*fields = append(*fields, "mode", mode, "session_id", in.SessionID)
+	client, _, err := r.requireTerminal(in.SessionID, fields)
+	if err != nil {
+		return debugsession.SearchResult{}, err
+	}
+	result, err := client.Search(ctx, in)
+	*fields = append(*fields, "matches", len(result.Matches), "total_matches", result.TotalMatches, "scanned_bytes", result.ScannedBytes)
+	return result, mapDisconnectedFault(ctx, err)
+}
+
+func (r *router) handleYMODEM(ctx context.Context, rawInput json.RawMessage, fields *[]any) (debugsession.YMODEMResult, error) {
+	in, err := decode[debugsession.YMODEMInput](rawInput)
+	if err != nil {
+		return debugsession.YMODEMResult{}, err
+	}
+	*fields = append(*fields, "action", in.Action, "session_id", in.SessionID)
+	client, _, err := r.requireTerminal(in.SessionID, fields)
+	if err != nil {
+		*fields = append(*fields, "path", in.Path, "transfer_id", in.TransferID)
+		return debugsession.YMODEMResult{}, err
+	}
+	result, err := client.YMODEM(ctx, in)
+	if result.SessionID == "" {
+		result.SessionID = in.SessionID
+	}
+	path := result.Path
+	if path == "" {
+		path = in.Path
+	}
+	transferID := result.TransferID
+	if transferID == "" {
+		transferID = in.TransferID
+	}
+	*fields = append(*fields,
+		"path", path,
+		"transfer_id", transferID,
+		"state", result.State,
+		"written_bytes", result.WrittenBytes,
+		"total_bytes", result.TotalBytes,
+		"crc32", result.CRC32,
+		"post_cursor", result.PostCursor,
+	)
+	return result, err
+}
+
+func (r *router) requireTerminal(sessionID string, fields *[]any) (*Client, string, error) {
+	client, port, cursor, empty := r.lookupTerminal(sessionID)
+	*fields = append(*fields, "port", port)
+	if client != nil {
+		return client, cursor, nil
+	}
+	if empty {
+		return nil, "", &debugsession.Fault{Code: "no_session", Message: "no attached terminal sessions; connect with xserial <port> [cfg]"}
+	}
+	return nil, "", &debugsession.Fault{Code: "detached", Message: "serial session is detached; refresh serial_status"}
 }
 
 func mapDisconnectedFault(ctx context.Context, err error) error {
