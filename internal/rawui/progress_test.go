@@ -20,19 +20,22 @@ func TestTransferProgressLayout(t *testing.T) {
 		if ansi.StringWidth(line) > width || !strings.Contains(line, "64%") {
 			t.Fatalf("width %d: %q", width, line)
 		}
-		if width >= 39 && !strings.Contains(line, "█") {
+		if width >= 39 && !strings.Contains(line, "=>") {
 			t.Fatalf("width %d dropped the bar: %q", width, line)
 		}
 		t.Logf("width %d: %s", width, line)
 	}
-	full := ansi.Strip(p.view(event, now, 100, true))
-	for _, want := range []string{"Sending firmware.bin", "328 / 512 KiB", "10.2 KiB/s", "18s left"} {
-		if !strings.Contains(full, want) {
-			t.Fatalf("missing %q: %q", want, full)
-		}
+	want := "firmware.bin   64% [====================>           ]  328K/512K  11K/s  eta 18s"
+	if full := ansi.Strip(p.view(event, now, 100, true)); full != want {
+		t.Fatalf("view = %q, want %q", full, want)
+	}
+	// Only the figures are styled, and only as dim, so the line follows the
+	// terminal theme.
+	if colored := p.view(event, now, 100, true); !strings.Contains(colored, "\x1b[2m328K/512K") || strings.Count(colored, "\x1b[") != 2 {
+		t.Fatalf("colored view: %q", colored)
 	}
 	event.Written = event.Total
-	if line := ansi.Strip(p.view(event, now, 100, true)); strings.Contains(line, "✓") || !strings.Contains(line, "finishing") {
+	if line := p.view(event, now, 100, false); !strings.Contains(line, "100% [================================]") || strings.Contains(line, "eta") {
 		t.Fatalf("data complete before protocol result: %q", line)
 	}
 }
@@ -43,7 +46,7 @@ func TestTransferProgressBarLengthIsStable(t *testing.T) {
 	barLen := func(started time.Time) int {
 		p := transferProgress{started: started}
 		line := p.view(event, now, 80, false)
-		return strings.Count(line, "█") + strings.Count(line, "▌") + strings.Count(line, "░")
+		return strings.Index(line, "]") - strings.Index(line, "[")
 	}
 	// No speed yet versus a multi-hour ETA must not change the bar.
 	if a, b := barLen(now), barLen(now.Add(-10*time.Second)); a != b {
@@ -56,20 +59,35 @@ func TestTransferProgressUnknownTotal(t *testing.T) {
 	p := transferProgress{started: now.Add(-2 * time.Second)}
 	event := session.YMODEMProgress{Direction: "download", Written: 4096}
 	line := ansi.Strip(p.view(event, now, 80, false))
-	if line != "Receiving  4.0 KiB · 2.0 KiB/s" {
+	if line != "4.0K  2.0K/s" {
 		t.Fatalf("line: %q", line)
 	}
 }
 
-func TestProgressBarHalfCells(t *testing.T) {
-	if got := progressBar(0.25, 10, false, ""); got != "██▌░░░░░░░" {
-		t.Fatalf("bar: %q", got)
+func TestProgressBarASCII(t *testing.T) {
+	for _, tc := range []struct {
+		percent float64
+		want    string
+	}{
+		{0, ">         "},
+		{0.25, "==>       "},
+		{0.99, "=========>"},
+		{1, "=========="},
+	} {
+		if got := progressBar(tc.percent, 10); got != tc.want {
+			t.Fatalf("progressBar(%v) = %q, want %q", tc.percent, got, tc.want)
+		}
 	}
-	if got := progressBar(1, 4, false, ""); got != "████" {
-		t.Fatalf("bar: %q", got)
+}
+
+func TestYMODEMResultLine(t *testing.T) {
+	event := session.YMODEMFinished{Direction: "upload", Path: "out/PL9X_Bootloader.bin", Bytes: 16360, CRC32: 0x5eb37fd3}
+	if got, want := formatYMODEMResult(event, 2300*time.Millisecond), "sent PL9X_Bootloader.bin: 16360 bytes in 2.3s (7.0K/s), crc32 5eb37fd3"; got != want {
+		t.Fatalf("result = %q, want %q", got, want)
 	}
-	if got := ansi.Strip(progressBar(0.25, 10, true, "#60A5FA")); got != "██▌███████" {
-		t.Fatalf("color bar: %q", got)
+	event.Direction, event.RetriedFrames = "download", 1
+	if got, want := formatYMODEMResult(event, 0), "received PL9X_Bootloader.bin: 16360 bytes, crc32 5eb37fd3, 1 retry"; got != want {
+		t.Fatalf("result = %q, want %q", got, want)
 	}
 }
 
@@ -77,7 +95,7 @@ func TestTransferProgressFailureReplacesFullBar(t *testing.T) {
 	p := transferProgress{open: true}
 	var out bytes.Buffer
 	p.finish(&out, session.YMODEMFinished{Direction: "upload", Err: errors.New("final ACK timeout")})
-	if got := out.String(); !strings.HasPrefix(got, "\r\x1b[2K✗") || !strings.Contains(got, "final ACK timeout") || strings.Contains(got, "✓") || p.open {
+	if got := out.String(); got != "\r\x1b[2Kxserial: upload failed: final ACK timeout\r\n" || p.open {
 		t.Fatalf("finish output: %q, open: %v", got, p.open)
 	}
 }

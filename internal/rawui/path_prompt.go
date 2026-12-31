@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	uploadPrompt         = "YMODEM upload file: "
+	uploadPrompt         = "xserial: upload file: "
 	maxCandidateMenuRows = 6
 )
 
@@ -58,7 +58,7 @@ func (p *pathPrompt) render(w io.Writer) {
 	width := p.effectiveWidth()
 	label := uploadPrompt
 	if ansi.StringWidth(label)+10 >= width {
-		label = "File: "
+		label = "upload: "
 	}
 	room := max(1, width-ansi.StringWidth(label)-1)
 	start := 0
@@ -74,9 +74,9 @@ func (p *pathPrompt) render(w io.Writer) {
 			Foreground(lipgloss.Color("#F8FAFC")).
 			Background(lipgloss.Color("#334155")).
 			Render(visible)
-		fmt.Fprintf(&buf, "\r\x1b[2K%s%s", localColor(label, localInfoColor), highlighted)
+		fmt.Fprintf(&buf, "\r\x1b[2K%s%s", label, highlighted)
 	} else {
-		fmt.Fprintf(&buf, "\r\x1b[2K%s%s", localColor(label, localInfoColor), visible)
+		fmt.Fprintf(&buf, "\r\x1b[2K%s%s", label, visible)
 	}
 
 	if color && !p.allSelected {

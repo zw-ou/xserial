@@ -319,7 +319,7 @@ func TestUploadFileSelectionRetriesAndKeepsKeysLocal(t *testing.T) {
 	if endpoint.sent.Len() != 0 {
 		t.Fatalf("file selection leaked to serial: %q", endpoint.sent.String())
 	}
-	if !strings.Contains(local.String(), "YMODEM upload failed:") || !strings.Contains(local.String(), "Waiting for receiver") {
+	if !strings.Contains(local.String(), "xserial: upload failed:") || !strings.Contains(local.String(), "xserial: waiting for receiver (Esc cancels)") {
 		t.Fatalf("output=%q", local.String())
 	}
 	if !strings.Contains(local.String(), "\x1b[?2004h") || !strings.Contains(local.String(), "\x1b[?2004l") {
@@ -348,7 +348,7 @@ func TestUploadPathReusedWithinSession(t *testing.T) {
 			}
 			defer input.Close()
 			defer inputWriter.Close()
-			local := &signalWriter{match: []byte("✓ Sent"), done: make(chan struct{})}
+			local := &signalWriter{match: []byte("xserial: sent"), done: make(chan struct{})}
 			frontend := New(Config{Terminal: &fakeTerminal{}, Input: input, Output: &bytes.Buffer{}, Local: local})
 			result := make(chan error, 1)
 			go func() { result <- frontend.Run(ctx, endpoint) }()
@@ -367,7 +367,7 @@ func TestUploadPathReusedWithinSession(t *testing.T) {
 			if err := <-result; err != nil {
 				t.Fatal(err)
 			}
-			if got := strings.Count(local.String(), "Waiting for receiver"); got != 2 {
+			if got := strings.Count(local.String(), "xserial: waiting for receiver"); got != 2 {
 				t.Fatalf("started %d uploads, want 2: %q", got, local.String())
 			}
 			if !strings.Contains(local.String(), uploadPrompt+name) {

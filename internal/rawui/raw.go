@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -181,7 +180,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 		path.clearCandidates(f.cfg.Local)
 		bar.update("", state)
 		fmt.Fprint(f.cfg.Local, "\x1b[?2004l\r\n")
-		printLocalLine(f.cfg.Local, localColor("File selection canceled", localWarningColor))
+		printLocalLine(f.cfg.Local, localNote("upload canceled"))
 	}
 	defer func() {
 		if state == inputYMODEMUploadPath {
@@ -301,13 +300,14 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 				progress.render(f.cfg.Local, event)
 			case session.YMODEMFrameRetry:
 				progress.endLine(f.cfg.Local)
-				f.cfg.Logger.Warnf("YMODEM block %d: %s, attempt %d", event.Block, event.Reason, event.Attempt)
+				f.cfg.Logger.Warnf("block %d: %s, attempt %d", event.Block, event.Reason, event.Attempt)
 			case session.YMODEMBaudRate:
 				progress.endLine(f.cfg.Local)
 				if event.Err != nil {
 					f.cfg.Logger.Errorf("cannot restore %d baud: %v", event.Configured, event.Err)
 				} else {
-					f.cfg.Logger.Warnf("YMODEM receiver at %d baud (configured %d)", event.BaudRate, event.Configured)
+					// Detection worked; this is information, not a warning.
+					printLocalLine(f.cfg.Local, localNote(fmt.Sprintf("receiver at %d baud (configured %d)", event.BaudRate, event.Configured)))
 				}
 			case session.YMODEMFinished:
 				ymodemMode = false
@@ -399,16 +399,16 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						fmt.Fprint(f.cfg.Local, "\r\n\x1b[?2004h")
 						path.render(f.cfg.Local)
 					case actionYMODEMDownload:
-						progress = transferProgress{started: time.Now()}
+						progress = transferProgress{}
 						ymodemMode = true
 						printLocalLine(f.cfg.Local, "")
 						if err := endpoint.StartYMODEMDownload(ctx, "."); err != nil {
 							ymodemMode = false
-							printLocalLine(f.cfg.Local, localColor(fmt.Sprintf("YMODEM download failed: %v", err), localErrorColor))
+							printLocalLine(f.cfg.Local, localError(fmt.Sprintf("download failed: %v", err)))
 						} else {
 							state = inputYMODEMTransfer
 							bar.update("", state)
-							printLocalLine(f.cfg.Local, localColor("Waiting for sender (Esc to cancel)", localMutedColor))
+							printLocalLine(f.cfg.Local, localNote("waiting for sender"+escHint(bar)))
 						}
 					case actionQuit:
 						printLocalLine(f.cfg.Local, "")
@@ -511,19 +511,19 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						}
 					}
 					if err == nil {
-						progress = transferProgress{started: time.Now()}
+						progress = transferProgress{}
 						err = endpoint.StartYMODEMUpload(ctx, name)
 					}
 					printLocalLine(f.cfg.Local, "")
 					if err != nil {
-						printLocalLine(f.cfg.Local, localColor(fmt.Sprintf("YMODEM upload failed: %v", err), localErrorColor))
+						printLocalLine(f.cfg.Local, localError(fmt.Sprintf("upload failed: %v", err)))
 						path.render(f.cfg.Local)
 					} else {
 						lastUploadPath = string(path.line)
 						fmt.Fprint(f.cfg.Local, "\x1b[?2004l")
 						state = inputYMODEMTransfer
 						bar.update("", state)
-						printLocalLine(f.cfg.Local, localColor("Waiting for receiver (Esc to cancel)", localMutedColor))
+						printLocalLine(f.cfg.Local, localNote("waiting for receiver"+escHint(bar)))
 					}
 				}
 			case inputYMODEMTransfer:
@@ -531,8 +531,11 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 					endpoint.CancelTransfer()
 					state = inputCancellingTransfer
 					bar.update("", state)
-					progress.endLine(f.cfg.Local)
-					printLocalLine(f.cfg.Local, localColor("\rCanceling transfer", localWarningColor))
+					// The status bar shows "canceling…"; without it, say so here.
+					if !bar.isActive() {
+						progress.endLine(f.cfg.Local)
+						printLocalLine(f.cfg.Local, localNote("canceling…"))
+					}
 				}
 			case inputCancellingTransfer:
 			}
@@ -555,17 +558,12 @@ func printHelp(w io.Writer) {
 	printLocalLine(w, "  Tab / ↑↓       complete or select upload path")
 }
 
-func formatYMODEMResult(event session.YMODEMFinished) string {
-	action := "Sent"
-	if event.Direction == "download" {
-		action = "Received"
+// escHint names the cancel key when no status bar shows it.
+func escHint(bar *StatusBar) string {
+	if bar.isActive() {
+		return ""
 	}
-	name := filepath.Base(event.Path)
-	result := fmt.Sprintf("✓ %s %s  ·  %s  ·  CRC32 %08x", action, name, transferSize(float64(event.Bytes)), event.CRC32)
-	if event.RetriedFrames > 0 {
-		result += fmt.Sprintf("  ·  %d retries", event.RetriedFrames)
-	}
-	return result
+	return " (Esc cancels)"
 }
 
 func findLocalCommand(key byte) (localCommand, bool) {

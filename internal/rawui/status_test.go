@@ -203,7 +203,7 @@ func TestYMODEMProgressRemainsSeparateFromStatusBar(t *testing.T) {
 	if err := frontend.Run(ctx, endpoint); err != nil {
 		t.Fatal(err)
 	}
-	if line := ansi.Strip(local.String()); !strings.Contains(line, "Sending") || !strings.Contains(line, "50%") {
+	if line := ansi.Strip(local.String()); !strings.Contains(line, "50% [") {
 		t.Fatalf("missing independent progress: %q", line)
 	}
 	if strings.Contains(footer.String(), "50%") {

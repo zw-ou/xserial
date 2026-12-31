@@ -112,7 +112,8 @@ func (l *Logger) write(level Level, message string) {
 	var line strings.Builder
 	switch level {
 	case WarnLevel:
-		line.WriteString(Program + ": " + l.paint("warning:", "1;33") + " ")
+		// GCC's warning color; yellow is hard to read on light themes.
+		line.WriteString(Program + ": " + l.paint("warning:", "1;35") + " ")
 	default:
 		line.WriteString(l.paint(Program+":", "1;31") + " ")
 	}

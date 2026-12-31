@@ -347,7 +347,7 @@ func TestRawFrontendHidesDeviceBytesDuringYMODEMFileSelection(t *testing.T) {
 	}
 	defer input.Close()
 	defer inputWriter.Close()
-	prompt := &signalWriter{match: []byte("YMODEM upload file"), done: make(chan struct{})}
+	prompt := &signalWriter{match: []byte("xserial: upload file"), done: make(chan struct{})}
 	var output bytes.Buffer
 	frontend := New(Config{Terminal: &fakeTerminal{}, Input: input, Output: &output, Local: prompt})
 	result := make(chan error, 1)
@@ -389,7 +389,7 @@ func TestRawFrontendDisplaysConciseYMODEMResult(t *testing.T) {
 	if err := frontend.Run(ctx, endpoint); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	want := "✓ Sent README.md  ·  6.8 KiB  ·  CRC32 1234abcd  ·  2 retries\r\n"
+	want := "xserial: sent README.md: 6913 bytes, crc32 1234abcd, 2 retries\r\n"
 	if got := local.String(); got != want {
 		t.Fatalf("local output = %q, want %q", got, want)
 	}
@@ -405,6 +405,7 @@ func TestRawFrontendLogsYMODEMFrameRetryWithoutBlocking(t *testing.T) {
 		Attempt:   2,
 		Reason:    "NAK",
 	}
+	endpoint.events <- session.YMODEMBaudRate{Path: "fw.bin", BaudRate: 460800, Configured: 115200}
 	close(endpoint.events)
 	input, inputWriter, err := os.Pipe()
 	if err != nil {
@@ -424,8 +425,12 @@ func TestRawFrontendLogsYMODEMFrameRetryWithoutBlocking(t *testing.T) {
 	if err := frontend.Run(ctx, endpoint); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if !strings.Contains(local.String(), "xserial: warning: YMODEM block 1: NAK, attempt 2\n") {
+	if !strings.Contains(local.String(), "xserial: warning: block 1: NAK, attempt 2\n") {
 		t.Fatalf("expected retry log, got %q", local.String())
+	}
+	// A detected rate is information, not a warning.
+	if !strings.Contains(local.String(), "xserial: receiver at 460800 baud (configured 115200)\r\n") || strings.Count(local.String(), "warning") != 1 {
+		t.Fatalf("expected baud note, got %q", local.String())
 	}
 }
 

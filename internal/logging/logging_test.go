@@ -29,7 +29,7 @@ func TestLoggerEndsTerminalLinesWithCarriageReturn(t *testing.T) {
 	logger := &Logger{output: &output, terminal: true, color: true}
 	logger.Warnf("slow")
 	logger.Errorf("failed")
-	want := "xserial: \x1b[1;33mwarning:\x1b[0m slow\r\n" +
+	want := "xserial: \x1b[1;35mwarning:\x1b[0m slow\r\n" +
 		"\x1b[1;31mxserial:\x1b[0m failed\r\n"
 	if got := output.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
