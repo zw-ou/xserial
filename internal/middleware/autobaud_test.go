@@ -186,9 +186,12 @@ func TestYMODEMUploadRemembersDetectedRateForTheSession(t *testing.T) {
 				receiveErr <- err
 				return
 			}
-			// Wait for the session to restore the configured rate.
+			// Wait for the session to restore the configured rate. The next
+			// upload may switch away again within a poll interval, so look
+			// for the restore in the call history, not the current rate.
+			reachedAt := setsBefore[len(setsBefore)-1]
 			for {
-				if rate, _ := port.state(); rate == 115200 {
+				if _, sets := port.state(); slices.Contains(sets[reachedAt:], 115200) {
 					break
 				}
 				time.Sleep(5 * time.Millisecond)
