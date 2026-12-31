@@ -15,6 +15,9 @@ import (
 	"golang.org/x/term"
 )
 
+// Program prefixes every diagnostic, as in "xserial: warning: ...".
+const Program = "xserial"
+
 type Level uint8
 
 const (
@@ -36,6 +39,7 @@ func (l Level) String() string {
 	}
 }
 
+// Entry is one machine-readable record, formatted by TextFormatter.
 type Entry struct {
 	Time    time.Time
 	Level   Level
@@ -43,25 +47,16 @@ type Entry struct {
 	Fields  []any
 }
 
-type TextFormatter struct {
-	Color bool
-}
+// TextFormatter writes logfmt lines for records that tools parse, such as the
+// MCP audit stream: "15:04:05.000 INFO  event key=value".
+type TextFormatter struct{}
 
-func (f TextFormatter) Format(entry Entry) []byte {
+func (TextFormatter) Format(entry Entry) []byte {
 	var line bytes.Buffer
-	ts := entry.Time.Format("15:04:05.000")
-	if f.Color {
-		fmt.Fprintf(&line, "\x1b[2m%s\x1b[0m ", ts)
-	} else {
-		line.WriteString(ts)
-		line.WriteByte(' ')
-	}
+	line.WriteString(entry.Time.Format("15:04:05.000"))
+	line.WriteByte(' ')
 	level := entry.Level.String()
-	if color := levelColor(entry.Level); f.Color && color != "" {
-		fmt.Fprintf(&line, "\x1b[%sm%s\x1b[0m", color, level)
-	} else {
-		line.WriteString(level)
-	}
+	line.WriteString(level)
 	if pad := 5 - len(level); pad > 0 {
 		line.WriteString(strings.Repeat(" ", pad))
 	}
@@ -77,42 +72,67 @@ func (f TextFormatter) Format(entry Entry) []byte {
 		}
 		fmt.Fprintf(&line, " %s=%s", key, formatValue(entry.Fields[i+1]))
 	}
-	line.WriteString("\r\n")
+	line.WriteByte('\n')
 	return line.Bytes()
 }
 
-// Logger writes application logs and unformatted local output. A nil *Logger
-// discards both without returning an error.
+// Logger writes diagnostics for people and unformatted local output. A nil
+// *Logger discards both without returning an error.
 type Logger struct {
-	output    io.Writer
-	formatter TextFormatter
-	mu        sync.Mutex
+	output io.Writer
+	// A terminal may be in raw mode, which needs an explicit carriage return.
+	terminal bool
+	color    bool
+	mu       sync.Mutex
 }
 
 func New(output io.Writer) *Logger {
+	terminal := isTerminal(output)
 	return &Logger{
-		output:    output,
-		formatter: TextFormatter{Color: supportsColor(output)},
+		output:   output,
+		terminal: terminal,
+		color:    terminal && colorAllowed(),
 	}
 }
 
-func (l *Logger) Warn(message string, fields ...any) {
-	l.log(WarnLevel, message, fields...)
+// Warnf writes "xserial: warning: <message>".
+func (l *Logger) Warnf(format string, args ...any) {
+	l.write(WarnLevel, fmt.Sprintf(format, args...))
 }
 
-func (l *Logger) Error(message string, fields ...any) {
-	l.log(ErrorLevel, message, fields...)
+// Errorf writes "xserial: <message>".
+func (l *Logger) Errorf(format string, args ...any) {
+	l.write(ErrorLevel, fmt.Sprintf(format, args...))
 }
 
-func (l *Logger) log(level Level, message string, fields ...any) {
+func (l *Logger) write(level Level, message string) {
 	if l == nil || l.output == nil {
 		return
+	}
+	var line strings.Builder
+	switch level {
+	case WarnLevel:
+		line.WriteString(Program + ": " + l.paint("warning:", "1;33") + " ")
+	default:
+		line.WriteString(l.paint(Program+":", "1;31") + " ")
+	}
+	line.WriteString(strings.TrimRight(message, "\r\n"))
+	if l.terminal {
+		line.WriteString("\r\n")
+	} else {
+		line.WriteByte('\n')
 	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	entry := Entry{Time: time.Now(), Level: level, Message: message, Fields: fields}
-	_, _ = l.output.Write(l.formatter.Format(entry))
+	_, _ = io.WriteString(l.output, line.String())
+}
+
+func (l *Logger) paint(text, sgr string) string {
+	if !l.color {
+		return text
+	}
+	return "\x1b[" + sgr + "m" + text + "\x1b[0m"
 }
 
 // Raw writes data exactly as provided, without log formatting.
@@ -130,25 +150,13 @@ func (l *Logger) Write(data []byte) (int, error) {
 	return l.Raw(data)
 }
 
-func supportsColor(output io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" || strings.EqualFold(os.Getenv("TERM"), "dumb") {
-		return false
-	}
+func isTerminal(output io.Writer) bool {
 	file, ok := output.(interface{ Fd() uintptr })
 	return ok && term.IsTerminal(int(file.Fd()))
 }
 
-func levelColor(level Level) string {
-	switch level {
-	case InfoLevel:
-		return "32"
-	case WarnLevel:
-		return "33"
-	case ErrorLevel:
-		return "31"
-	default:
-		return ""
-	}
+func colorAllowed() bool {
+	return os.Getenv("NO_COLOR") == "" && !strings.EqualFold(os.Getenv("TERM"), "dumb")
 }
 
 func formatValue(value any) string {

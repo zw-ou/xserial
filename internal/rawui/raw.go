@@ -301,20 +301,13 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 				progress.render(f.cfg.Local, event)
 			case session.YMODEMFrameRetry:
 				progress.endLine(f.cfg.Local)
-				f.cfg.Logger.Warn(
-					"transfer.ymodem_frame_retry",
-					"direction", event.Direction,
-					"path", event.Path,
-					"block", event.Block,
-					"attempt", event.Attempt,
-					"reason", event.Reason,
-				)
+				f.cfg.Logger.Warnf("YMODEM block %d: %s, attempt %d", event.Block, event.Reason, event.Attempt)
 			case session.YMODEMBaudRate:
 				progress.endLine(f.cfg.Local)
 				if event.Err != nil {
-					f.cfg.Logger.Error("transfer.ymodem_baud_restore_failed", "baud", event.Configured, "error", event.Err)
+					f.cfg.Logger.Errorf("cannot restore %d baud: %v", event.Configured, event.Err)
 				} else {
-					f.cfg.Logger.Warn("transfer.ymodem_baud_rate", "baud", event.BaudRate, "configured", event.Configured)
+					f.cfg.Logger.Warnf("YMODEM receiver at %d baud (configured %d)", event.BaudRate, event.Configured)
 				}
 			case session.YMODEMFinished:
 				ymodemMode = false

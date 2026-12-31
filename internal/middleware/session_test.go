@@ -547,7 +547,7 @@ func TestYMODEMUploadWithFrameRetriesCompletesWhenFrontendIgnoresRetry(t *testin
 	if !seenRetry.Load() || finished.Err != nil || finished.RetriedFrames != 1 {
 		t.Fatalf("seenRetry=%v finished=%+v", seenRetry.Load(), finished)
 	}
-	if !strings.Contains(logs.String(), "transfer.ymodem_frame_retry") {
+	if logs.String() != "xserial: warning: YMODEM block 1: NAK, attempt 2\n" {
 		t.Fatalf("expected retry log when Logger is set, got %q", logs.String())
 	}
 	got, err := os.ReadFile(filepath.Join(dstDir, "firmware.bin"))

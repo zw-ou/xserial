@@ -14,7 +14,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := cmd.ExecuteContext(ctx); err != nil {
-		logging.New(os.Stderr).Error("application.failed", "error", err)
+		logging.New(os.Stderr).Errorf("%v", err)
 		os.Exit(1)
 	}
 }

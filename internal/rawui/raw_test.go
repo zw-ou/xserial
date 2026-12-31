@@ -424,7 +424,7 @@ func TestRawFrontendLogsYMODEMFrameRetryWithoutBlocking(t *testing.T) {
 	if err := frontend.Run(ctx, endpoint); err != nil {
 		t.Fatalf("Run() error = %v", err)
 	}
-	if !strings.Contains(local.String(), "transfer.ymodem_frame_retry") {
+	if !strings.Contains(local.String(), "xserial: warning: YMODEM block 1: NAK, attempt 2\n") {
 		t.Fatalf("expected retry log, got %q", local.String())
 	}
 }

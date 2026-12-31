@@ -372,7 +372,7 @@ func (e *endpoint) detectYMODEMReceiver(ctx context.Context, tr *trackedTransfer
 			// A replacement connection is opened at the configured rate.
 			return
 		}
-		e.logger.Error("transfer.ymodem_baud_restore_failed", "path", path, "baud", configured, "error", err)
+		e.logger.Errorf("cannot restore %d baud: %v", configured, err)
 		e.emit(YMODEMBaudRate{Path: path, BaudRate: configured, Configured: configured, Err: err})
 	}
 	if err != nil {
@@ -382,7 +382,7 @@ func (e *endpoint) detectYMODEMReceiver(ctx context.Context, tr *trackedTransfer
 	tr.baudRate = rate
 	tr.mu.Unlock()
 	if rate != configured {
-		e.logger.Warn("transfer.ymodem_baud_rate", "path", path, "baud", rate, "configured", configured)
+		e.logger.Warnf("YMODEM receiver at %d baud (configured %d)", rate, configured)
 		e.emit(YMODEMBaudRate{Path: path, BaudRate: rate, Configured: configured})
 	}
 	return restore, nil
@@ -418,14 +418,7 @@ func (e *endpoint) reportYMODEMRetry(direction, path string, retry transfer.YMOD
 		Attempt:   retry.Attempt,
 		Reason:    retry.Reason,
 	})
-	e.logger.Warn(
-		"transfer.ymodem_frame_retry",
-		"direction", direction,
-		"path", path,
-		"block", retry.Block,
-		"attempt", retry.Attempt,
-		"reason", retry.Reason,
-	)
+	e.logger.Warnf("YMODEM block %d: %s, attempt %d", retry.Block, retry.Reason, retry.Attempt)
 }
 
 func (e *endpoint) finishTransfer(active *activeTransferState, stream *transferStream, finished YMODEMFinished) {

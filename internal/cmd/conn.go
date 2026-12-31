@@ -147,7 +147,7 @@ func runConn(ctx context.Context, opts connOptions) (runErr error) {
 	openPort := func() (session.SerialPort, error) { return openConnection(connectionConfig) }
 	port, err := openPort()
 	if err != nil {
-		return fmt.Errorf("open serial port %q: %w", opts.port, err)
+		return fmt.Errorf("%s: %w", opts.port, err)
 	}
 
 	recordFile, recorder, journal, portWrapper, err := openCaptureJournal(opts.recordPath, connectionConfig)
@@ -174,7 +174,7 @@ func runConn(ctx context.Context, opts connOptions) (runErr error) {
 
 	publication, publishErr := publishTerminal(ctx, opts.stateDir, debug)
 	if publishErr != nil {
-		logger.Warn("mcp.publish_failed", "error", publishErr)
+		logger.Warnf("MCP unavailable: %v", publishErr)
 	}
 	defer func() { runErr = errors.Join(runErr, closePublication(publication)) }()
 
