@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/hexdata"
 )
 
 func (m *model) insertQuery(text string) {

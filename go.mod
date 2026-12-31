@@ -1,4 +1,4 @@
-module github.com/ZhiWei-Ou/xserial
+module github.com/zw-ou/xserial
 
 go 1.26.2
 

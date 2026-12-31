@@ -5,7 +5,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/hexdata"
 )
 
 // Port models reads that block, can split a response, and unblock on Close.

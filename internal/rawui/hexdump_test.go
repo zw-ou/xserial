@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
+	session "github.com/zw-ou/xserial/internal/middleware"
 )
 
 func TestRawFrontendHexdump(t *testing.T) {

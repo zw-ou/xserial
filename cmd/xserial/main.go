@@ -6,8 +6,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/ZhiWei-Ou/xserial/internal/cmd"
-	"github.com/ZhiWei-Ou/xserial/internal/logging"
+	"github.com/zw-ou/xserial/internal/cmd"
+	"github.com/zw-ou/xserial/internal/logging"
 )
 
 func main() {

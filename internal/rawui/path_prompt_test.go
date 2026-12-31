@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
+	session "github.com/zw-ou/xserial/internal/middleware"
 )
 
 func TestUploadPathEditingAndCompletion(t *testing.T) {

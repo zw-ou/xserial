@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/charmbracelet/x/ansi"
+	session "github.com/zw-ou/xserial/internal/middleware"
 	"golang.org/x/term"
 )
 

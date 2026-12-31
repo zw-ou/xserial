@@ -8,9 +8,9 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
-	"github.com/ZhiWei-Ou/xserial/internal/serialport"
 	"github.com/spf13/cobra"
+	"github.com/zw-ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/serialport"
 )
 
 const fallbackVersion = "v0.0.1"

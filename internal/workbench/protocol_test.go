@@ -6,8 +6,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/middleware"
 )
 
 func TestAssembleChecksumInspectRegisterAndCopySelection(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/capture"
+	"github.com/zw-ou/xserial/internal/hexdata"
 )
 
 func TestPublishedExamplesContainValidQueriesAndReplayableCapture(t *testing.T) {

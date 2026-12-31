@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
-	"github.com/ZhiWei-Ou/xserial/internal/linetime"
-	"github.com/ZhiWei-Ou/xserial/internal/logging"
-	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	"github.com/muesli/cancelreader"
+	"github.com/zw-ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/linetime"
+	"github.com/zw-ou/xserial/internal/logging"
+	session "github.com/zw-ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/terminal"
 	"golang.org/x/term"
 )
 

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zw-ou/xserial/internal/debugsession"
 )
 
 type testService struct {

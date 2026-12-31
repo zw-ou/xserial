@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/serialcfg"
+	"github.com/zw-ou/xserial/internal/serialcfg"
 )
 
 var (

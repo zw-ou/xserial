@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/mcpdaemon"
-	"github.com/ZhiWei-Ou/xserial/internal/mcpserver"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
+	"github.com/zw-ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/mcpdaemon"
+	"github.com/zw-ou/xserial/internal/mcpserver"
 )
 
 func newMCPCommand() *cobra.Command {

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/iox"
 )
 
 var ErrDisconnected = errors.New("serial port is disconnected")

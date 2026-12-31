@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ZhiWei-Ou/xserial/internal/serialcfg"
+	"github.com/zw-ou/xserial/internal/serialcfg"
 	"go.bug.st/serial"
 )
 

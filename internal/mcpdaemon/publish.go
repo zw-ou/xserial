@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/debugsession"
 )
 
 // Publication owns IPC only. Closing it cancels readers and removes discovery

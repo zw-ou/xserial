@@ -21,14 +21,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/demo"
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
-	"github.com/ZhiWei-Ou/xserial/internal/mcpdaemon"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/sessionmcp"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zw-ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/demo"
+	"github.com/zw-ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/mcpdaemon"
+	"github.com/zw-ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/sessionmcp"
+	"github.com/zw-ou/xserial/internal/transfer"
 )
 
 // Exercise the real command/auto-start path using this test executable. Only

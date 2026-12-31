@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/debugsession"
 )
 
 type rpcHandler interface {

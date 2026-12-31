@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/backend"
-	"github.com/ZhiWei-Ou/xserial/internal/logging"
+	"github.com/zw-ou/xserial/internal/backend"
+	"github.com/zw-ou/xserial/internal/logging"
 )
 
 type Config struct {

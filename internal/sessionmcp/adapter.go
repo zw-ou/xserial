@@ -7,9 +7,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/serialcfg"
+	"github.com/zw-ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/serialcfg"
 )
 
 const maxTransferTailOutputBytes = 2048

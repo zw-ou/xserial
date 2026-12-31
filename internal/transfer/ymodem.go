@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/iox"
 	"hash/crc32"
 	"io"
 	"os"

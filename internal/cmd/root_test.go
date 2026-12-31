@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ZhiWei-Ou/xserial/internal/serialport"
+	"github.com/zw-ou/xserial/internal/serialport"
 )
 
 func TestVersionUsesModuleVersion(t *testing.T) {

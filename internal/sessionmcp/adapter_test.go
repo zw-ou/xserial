@@ -16,10 +16,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/zw-ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/transfer"
 )
 
 type fakePort struct {

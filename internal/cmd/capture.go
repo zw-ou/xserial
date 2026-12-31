@@ -7,11 +7,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
-	"github.com/ZhiWei-Ou/xserial/internal/replay"
-	"github.com/ZhiWei-Ou/xserial/internal/terminal"
 	"github.com/spf13/cobra"
+	"github.com/zw-ou/xserial/internal/capture"
+	"github.com/zw-ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/replay"
+	"github.com/zw-ou/xserial/internal/terminal"
 	"golang.org/x/term"
 )
 

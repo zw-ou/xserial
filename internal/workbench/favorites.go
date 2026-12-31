@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/hexdata"
 )
 
 const maxFavorites = 100

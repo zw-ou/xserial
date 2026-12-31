@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/zw-ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/transfer"
 )
 
 type fakeRemoteState struct {

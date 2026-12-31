@@ -6,9 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/parser"
+	"github.com/zw-ou/xserial/internal/iox"
 	"golang.org/x/term"
 )
 

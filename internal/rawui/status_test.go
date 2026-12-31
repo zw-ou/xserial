@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/charmbracelet/x/ansi"
+	session "github.com/zw-ou/xserial/internal/middleware"
 )
 
 func TestStatusBarLifecycleAndResize(t *testing.T) {

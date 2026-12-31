@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/demo"
-	"github.com/ZhiWei-Ou/xserial/internal/mcpserver"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/sessionmcp"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/zw-ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/demo"
+	"github.com/zw-ou/xserial/internal/mcpserver"
+	"github.com/zw-ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/sessionmcp"
 )
 
 var _ mcpserver.Service = (*Client)(nil)

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ZhiWei-Ou/xserial/internal/linetime"
+	"github.com/zw-ou/xserial/internal/linetime"
 )
 
 func TestChopWriterStreamingLines(t *testing.T) {

@@ -11,8 +11,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/zw-ou/xserial/internal/middleware"
 )
 
 type fakeEndpoint struct {

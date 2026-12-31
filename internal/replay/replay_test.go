@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
+	"github.com/zw-ou/xserial/internal/capture"
 )
 
 func sessionWith(records ...capture.Record) capture.Session {

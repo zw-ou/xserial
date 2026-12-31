@@ -7,11 +7,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
-	"github.com/ZhiWei-Ou/xserial/internal/demo"
-	"github.com/ZhiWei-Ou/xserial/internal/logging"
-	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/sessionmcp"
+	"github.com/zw-ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/demo"
+	"github.com/zw-ou/xserial/internal/logging"
+	session "github.com/zw-ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/sessionmcp"
 )
 
 type readyTerminal struct {

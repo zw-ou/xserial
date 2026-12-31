@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/backend"
-	"github.com/ZhiWei-Ou/xserial/internal/transfer"
+	"github.com/zw-ou/xserial/internal/backend"
+	"github.com/zw-ou/xserial/internal/transfer"
 )
 
 const (

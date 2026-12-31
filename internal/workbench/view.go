@@ -4,8 +4,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"fmt"
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/zw-ou/xserial/internal/hexdata"
 	"strings"
 )
 

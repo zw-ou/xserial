@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/zw-ou/xserial/internal/capture"
+	"github.com/zw-ou/xserial/internal/hexdata"
 )
 
 func TestHEXFramesPreserveFileOrderAcrossReadBoundariesAndDirectionChanges(t *testing.T) {

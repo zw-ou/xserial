@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ZhiWei-Ou/xserial/internal/capture"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/capture"
+	"github.com/zw-ou/xserial/internal/middleware"
 )
 
 func TestReplayDefaultsToNativeTerminalAndHexdumpPreservesBothDirections(t *testing.T) {

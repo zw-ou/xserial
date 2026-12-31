@@ -2,7 +2,7 @@ package workbench
 
 import (
 	tea "charm.land/bubbletea/v2"
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/hexdata"
 	"strings"
 	"time"
 	"unicode"

@@ -4,7 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ZhiWei-Ou/xserial/internal/backend"
+	"github.com/zw-ou/xserial/internal/backend"
 )
 
 type PortObserver = backend.Observer

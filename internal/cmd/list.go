@@ -3,8 +3,8 @@ package cmd
 import (
 	"fmt"
 
-	"github.com/ZhiWei-Ou/xserial/internal/serialport"
 	"github.com/spf13/cobra"
+	"github.com/zw-ou/xserial/internal/serialport"
 )
 
 func newListCommand(list func(all bool) ([]serialport.Info, error)) *cobra.Command {

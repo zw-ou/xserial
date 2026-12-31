@@ -7,8 +7,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/middleware"
 )
 
 type frontendFunc func(context.Context, middleware.Endpoint) error

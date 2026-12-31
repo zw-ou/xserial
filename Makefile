@@ -4,7 +4,7 @@ EXE_PATH := ./bin
 RELEASE_DIR := ./dist
 RELEASE_STAGE := $(RELEASE_DIR)/.stage
 VERSION ?= $(shell git describe --tags --always --dirty)
-VERSION_PKG := github.com/ZhiWei-Ou/xserial/internal/cmd
+VERSION_PKG := github.com/zw-ou/xserial/internal/cmd
 RELEASE_LDFLAGS := -s -w -X $(VERSION_PKG).buildVersion=$(VERSION)
 
 TARGET_OS := darwin linux windows

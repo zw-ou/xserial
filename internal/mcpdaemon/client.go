@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/debugsession"
+	"github.com/zw-ou/xserial/internal/debugsession"
 )
 
 var (

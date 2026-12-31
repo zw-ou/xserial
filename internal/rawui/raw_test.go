@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/logging"
-	session "github.com/ZhiWei-Ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/logging"
+	session "github.com/zw-ou/xserial/internal/middleware"
 )
 
 type fakeTerminal struct {

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/ZhiWei-Ou/xserial/internal/middleware"
-	"github.com/ZhiWei-Ou/xserial/internal/serialcfg"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/zw-ou/xserial/internal/middleware"
+	"github.com/zw-ou/xserial/internal/serialcfg"
 )
 
 const (

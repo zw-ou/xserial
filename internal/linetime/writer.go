@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/iox"
 )
 
 type Writer struct {

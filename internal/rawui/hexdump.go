@@ -6,7 +6,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ZhiWei-Ou/xserial/internal/iox"
+	"github.com/zw-ou/xserial/internal/iox"
 )
 
 // hexWriter emits each received chunk immediately, including its final short

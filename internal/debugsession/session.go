@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/hexdata"
 )
 
 // Sender validates generation at the serial writer boundary. checkpoint is

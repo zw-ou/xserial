@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/ZhiWei-Ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/hexdata"
 )
 
 type Filter struct {
