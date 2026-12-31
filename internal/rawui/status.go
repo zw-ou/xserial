@@ -1,18 +1,16 @@
 package rawui
 
 import (
-	"cmp"
 	"fmt"
 	"io"
-	"math/rand/v2"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/parser"
 	session "github.com/zw-ou/xserial/internal/middleware"
@@ -36,15 +34,9 @@ type StatusBar struct {
 	cfg           session.ConnectionConfig
 	state         string
 	mode          inputState
-	tipIndex      int
-	tipChanged    time.Time
-	tipHidden     bool
-	tipDuration   time.Duration
 	color         bool
 	traffic       func() (tx, rx uint64)
-	samples       []trafficSample
 	tx, rx        uint64
-	rate          float64
 	search        statusSearch
 }
 
@@ -103,7 +95,7 @@ func (b *StatusBar) start(cfg session.ConnectionConfig) error {
 	defer b.mu.Unlock()
 	b.started = true
 	b.cfg, b.state = cfg, "Connected"
-	b.sampleTraffic(time.Now())
+	b.sampleTraffic()
 	return b.drawLocked()
 }
 
@@ -114,7 +106,7 @@ func (b *StatusBar) refresh() (bool, error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.sampleTraffic(time.Now())
+	b.sampleTraffic()
 	oldWidth, oldHeight := b.width, b.height
 	if err := b.drawLocked(); err != nil {
 		return false, err
@@ -187,7 +179,7 @@ func (b *StatusBar) clear() (bool, error) {
 		_, err := io.WriteString(b.dst, prefix+"\x1b[0m\x1b[2J\x1b[3J\x1b[H")
 		return true, err
 	}
-	line := b.view(time.Now())
+	line := b.view()
 	_, err := fmt.Fprintf(b.dst, "%s\x1b[0m\x1b[2J\x1b[3J\x1b[1;%dr\x1b[H\x1b7\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b8",
 		prefix, b.height-1, b.height, line)
 	if err == nil {
@@ -257,7 +249,7 @@ func (b *StatusBar) drawLocked() error {
 	if !b.active {
 		return nil
 	}
-	line := b.view(time.Now())
+	line := b.view()
 	_, err := fmt.Fprintf(b.dst, "\x1b7\x1b[%d;1H\x1b[0m\x1b[2K%s\x1b8", b.height, line)
 	if err == nil {
 		b.lastLine = line
@@ -265,85 +257,93 @@ func (b *StatusBar) drawLocked() error {
 	return err
 }
 
-func (b *StatusBar) view(now time.Time) string {
+// view lays out "cu.usbserial-1110 115200 8N1  rx 34K tx 1.2K    <C-p> h help".
+// The connection state appears only when it is not connected. As the terminal
+// narrows, traffic goes first, then the hint, then the port name is truncated.
+func (b *StatusBar) view() string {
 	width := max(1, b.width-1)
 	if b.mode == inputSearch {
 		return b.searchView(width)
 	}
-	port := sanitizeSingleLine(b.cfg.PortName)
+	port := filepath.Base(sanitizeSingleLine(b.cfg.PortName))
 	parity := "N"
 	if b.cfg.Parity != "" {
 		parity = strings.ToUpper(b.cfg.Parity[:1])
 	}
-	settings := fmt.Sprintf("/%d/%d%s%s", b.cfg.BaudRate, b.cfg.DataBits, parity, b.cfg.StopBits)
-	port = filepath.Base(port)
-	statusColor, statusText := localSuccessColor, "up"
+	settings := fmt.Sprintf(" %d %d%s%s", b.cfg.BaudRate, b.cfg.DataBits, parity, b.cfg.StopBits)
+	state, stateColor := "", ""
 	switch b.state {
 	case "Reconnecting":
-		statusColor, statusText = localWarningColor, "retry"
+		state, stateColor = " reconnecting", "33"
 	case "Disconnected":
-		statusColor, statusText = localErrorColor, "down"
+		state, stateColor = " disconnected", "31"
 	}
-	indicator := "* "
-	if !b.color {
-		indicator += "[" + statusText + "] "
-	}
-	indicatorWidth := ansi.StringWidth(indicator)
-	activeQuery := sanitizeSingleLine(b.search.activeQuery)
-	var right, compact string
-	if activeQuery != "" {
-		right = "/" + activeQuery + " · <C-p> /"
-		compact = "/" + ansi.Truncate(activeQuery, max(4, width/4), "…")
-	} else {
-		right, compact = b.tip(now)
-	}
-	available := width
-	if right != "" {
-		available -= ansi.StringWidth(right) + 3
-		if available-indicatorWidth-ansi.StringWidth(settings) < 8 {
-			right = compact
-			available = width - ansi.StringWidth(right) - 3
-		}
-		if available-indicatorWidth-ansi.StringWidth(settings) < 4 {
-			right = ""
-			available = width
-		}
-	}
-	runtime := ""
+	traffic := ""
 	if b.traffic != nil {
-		runtime = fmt.Sprintf(" · TX %s · RX %s · %s/s",
-			transferSize(float64(b.tx)), transferSize(float64(b.rx)), transferSize(b.rate))
-		if indicatorWidth+ansi.StringWidth(port+settings+runtime) > available {
-			runtime = ""
+		traffic = "  rx " + humanSize(b.rx) + " tx " + humanSize(b.tx)
+	}
+
+	right, compact, rightColor := b.hint()
+	if query := sanitizeSingleLine(b.search.activeQuery); query != "" {
+		right, compact, rightColor = "/"+query, "/"+ansi.Truncate(query, max(4, width/4), "…"), "1;33"
+	}
+	essential := ansi.StringWidth(port + settings + state)
+	fits := func(right, traffic string) bool {
+		used := essential + ansi.StringWidth(traffic)
+		if right != "" {
+			used += 2 + ansi.StringWidth(right)
 		}
+		return used <= width
 	}
-	port = ansi.Truncate(port, max(1, available-indicatorWidth-ansi.StringWidth(settings+runtime)), "…")
-	left := ansi.Truncate(indicator+port+settings+runtime, available, "…")
-	gap := ""
-	if right != "" {
-		gap = strings.Repeat(" ", max(3, width-ansi.StringWidth(left)-ansi.StringWidth(right)))
+	switch {
+	case fits(right, traffic):
+	case fits(right, ""):
+		traffic = ""
+	case fits(compact, ""):
+		right, traffic = compact, ""
+	default:
+		right, traffic = "", ""
 	}
+	port = ansi.Truncate(port, max(1, width-ansi.StringWidth(settings+state)), "…")
+	left := ansi.Truncate(port+settings+state+traffic, width, "…")
+	if right == "" {
+		if !b.color {
+			return left
+		}
+		return ansi.Truncate(b.paint(port, "1")+b.paint(settings, "2")+b.paint(state, stateColor)+b.paint(traffic, "2"), width, "…")
+	}
+	gap := strings.Repeat(" ", max(2, width-ansi.StringWidth(left)-ansi.StringWidth(right)))
 	if !b.color {
 		return left + gap + right
 	}
-	// The port name leads; serial settings and traffic recede toward the tip.
-	indicator = lipgloss.NewStyle().Foreground(lipgloss.Color(statusColor)).Render("*") + " "
-	port = lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB")).Bold(true).Render(port)
-	settings = lipgloss.NewStyle().Foreground(lipgloss.Color("#94A3B8")).Render(settings)
-	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("#808080"))
-	if runtime != "" {
-		runtime = muted.Render(runtime)
+	return b.paint(port, "1") + b.paint(settings, "2") + b.paint(state, stateColor) + b.paint(traffic, "2") + gap + b.paint(right, rightColor)
+}
+
+// paint wraps text in an SGR sequence. Plain ANSI attributes follow the
+// terminal's own palette.
+func (b *StatusBar) paint(text, sgr string) string {
+	if !b.color || text == "" || sgr == "" {
+		return text
 	}
-	left = ansi.Truncate(indicator+port+settings+runtime, available, "…")
-	if activeQuery != "" && right != "" {
-		badge, hint, hasHint := strings.Cut(right, " · ")
-		styledRight := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render(badge)
-		if hasHint {
-			styledRight += muted.Render(" · " + hint)
+	return "\x1b[" + sgr + "m" + text + "\x1b[0m"
+}
+
+// humanSize formats a byte count like "ls -h": 512, 1.2K, 34K, 5.6M.
+func humanSize(n uint64) string {
+	if n < 1024 {
+		return strconv.FormatUint(n, 10)
+	}
+	value := float64(n)
+	for _, unit := range []string{"K", "M", "G", "T"} {
+		value /= 1024
+		if value < 1024 || unit == "T" {
+			if value < 10 {
+				return strconv.FormatFloat(math.Ceil(value*10)/10, 'f', 1, 64) + unit
+			}
+			return strconv.FormatFloat(math.Ceil(value), 'f', 0, 64) + unit
 		}
-		return left + gap + styledRight
 	}
-	return left + gap + muted.Render(right)
+	return ""
 }
 
 func sanitizeSingleLine(s string) string {
@@ -357,8 +357,8 @@ func sanitizeSingleLine(s string) string {
 
 func (b *StatusBar) searchView(width int) string {
 	const (
-		fullHint    = "Enter apply · <C-c> clear · Esc cancel"
-		compactHint = "Enter · Esc"
+		fullHint    = "Enter apply  <C-c> clear  Esc cancel"
+		compactHint = "Enter  Esc"
 	)
 	right := fullHint
 	if width < ansi.StringWidth(right)+14 {
@@ -369,9 +369,9 @@ func (b *StatusBar) searchView(width int) string {
 	}
 	avail := width
 	if right != "" {
-		avail -= ansi.StringWidth(right) + 3
+		avail -= ansi.StringWidth(right) + 2
 	}
-	room := max(1, avail-2)
+	room := max(1, avail-1)
 	runes := []rune(sanitizeSingleLine(b.search.input))
 	cursor := max(0, min(b.search.cursor, len(runes)))
 
@@ -382,99 +382,35 @@ func (b *StatusBar) searchView(width int) string {
 	}
 	before := string(runes[start:cursor])
 	after := ansi.Truncate(string(runes[cursor:]), max(0, textRoom-ansi.StringWidth(before)), "")
-	leftPlain := "/ " + before + "▏" + after
-	var leftStyled string
-	if b.color {
-		prefix := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true).Render("/ ")
-		queryStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB"))
-		cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(localWarningColor)).Bold(true)
-		leftStyled = prefix + queryStyle.Render(before) + cursorStyle.Render("▏") + queryStyle.Render(after)
-	}
-
+	left := "/" + before + "▏" + after
 	gap := ""
 	if right != "" {
-		gap = strings.Repeat(" ", max(3, width-ansi.StringWidth(leftPlain)-ansi.StringWidth(right)))
+		gap = strings.Repeat(" ", max(2, width-ansi.StringWidth(left)-ansi.StringWidth(right)))
 	}
 	if !b.color {
-		return leftPlain + gap + right
+		return left + gap + right
 	}
-	muted := lipgloss.NewStyle().Foreground(lipgloss.Color("#808080"))
-	return leftStyled + gap + muted.Render(right)
+	return "/" + before + b.paint("▏", "1;33") + after + gap + b.paint(right, "2")
 }
 
-var normalTips = []string{
-	"<C-p> / search highlight",
-	"<C-p> l clear screen",
-	"<C-p> h help",
-	"<C-p> i port info",
-	"<C-p> <C-u> upload file",
-	"<C-p> <C-d> receive file",
-	"<C-p> q quit",
-}
-
-const (
-	tipVisibleDuration = 8 * time.Second
-	tipHiddenChance    = 0.4
-	tipHiddenMin       = 5 * time.Second
-	tipHiddenMax       = 20 * time.Second
-)
-
-// Tips change slowly and never repeat immediately, regardless of output rate.
-func (b *StatusBar) tip(now time.Time) (string, string) {
+// hint returns the full and compact key hint for the input mode, and its SGR.
+func (b *StatusBar) hint() (string, string, string) {
 	switch b.mode {
 	case inputYMODEMUploadPath:
-		return "Tab/↑↓ complete · <C-c> clear · Enter send · Esc cancel", "Tab · <C-c> clear · Enter send · Esc cancel"
+		return "Tab complete  Enter send  Esc cancel", "Enter send  Esc cancel", "2"
 	case inputYMODEMTransfer:
-		return "Esc cancel transfer", "Esc cancel"
+		return "Esc cancel", "Esc cancel", "2"
 	case inputCancellingTransfer:
-		return "Canceling transfer…", "Canceling…"
+		return "canceling…", "canceling…", "2"
 	}
-	if b.tipChanged.IsZero() {
-		b.tipIndex = rand.IntN(len(normalTips))
-		b.tipChanged, b.tipDuration = now, tipVisibleDuration
-	} else if now.Sub(b.tipChanged) >= cmp.Or(b.tipDuration, tipVisibleDuration) {
-		// Some periods stay quiet for a random while so tips feel occasional.
-		b.tipChanged, b.tipHidden = now, rand.Float64() < tipHiddenChance
-		if b.tipHidden {
-			b.tipDuration = tipHiddenMin + rand.N(tipHiddenMax-tipHiddenMin)
-		} else {
-			b.tipDuration = tipVisibleDuration
-			b.tipIndex = (b.tipIndex + 1 + rand.IntN(len(normalTips)-1)) % len(normalTips)
-		}
-	}
-	if b.tipHidden {
-		return "", ""
-	}
-	return normalTips[b.tipIndex], normalTips[b.tipIndex]
-}
-
-type trafficSample struct {
-	at    time.Time
-	total uint64
+	return "<C-p> h help", "<C-p> h", "2"
 }
 
 // sampleTraffic runs on the 200 ms refresh timer, independently of terminal
-// writes. Retain the sample before the cutoff to interpolate a two-second window.
-func (b *StatusBar) sampleTraffic(now time.Time) {
+// writes.
+func (b *StatusBar) sampleTraffic() {
 	if b.traffic == nil {
 		return
 	}
 	b.tx, b.rx = b.traffic()
-	b.samples = append(b.samples, trafficSample{at: now, total: b.tx + b.rx})
-	cutoff := now.Add(-2 * time.Second)
-	for len(b.samples) > 1 && !b.samples[1].at.After(cutoff) {
-		b.samples = b.samples[1:]
-	}
-	first := b.samples[0]
-	start := first.at
-	delta := float64(b.tx + b.rx - first.total)
-	if start.Before(cutoff) && len(b.samples) > 1 {
-		next := b.samples[1]
-		delta -= float64(next.total-first.total) * cutoff.Sub(start).Seconds() / next.at.Sub(start).Seconds()
-		start = cutoff
-	}
-	b.rate = 0
-	if elapsed := now.Sub(start).Seconds(); elapsed > 0 {
-		b.rate = max(0, delta/elapsed)
-	}
 }

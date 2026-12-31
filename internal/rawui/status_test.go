@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/x/ansi"
 	session "github.com/zw-ou/xserial/internal/middleware"
@@ -21,7 +20,7 @@ func TestStatusBarLifecycleAndResize(t *testing.T) {
 	if err := b.start(cfg); err != nil {
 		t.Fatal(err)
 	}
-	if got := out.String(); !strings.Contains(got, "\x1b[1;23r") || !strings.Contains(got, "115200/8N1") || strings.Contains(got, "1049") {
+	if got := out.String(); !strings.Contains(got, "\x1b[1;23r") || !strings.Contains(got, "115200 8N1") || strings.Contains(got, "1049") {
 		t.Fatalf("initial screen: %q", got)
 	}
 	if got := out.String(); !strings.HasPrefix(got, "\x1b7\x1b[r\x1b8\x1bD\x1bM\x1b7\x1b[1;23r\x1b8") {
@@ -32,7 +31,7 @@ func TestStatusBarLifecycleAndResize(t *testing.T) {
 	if _, err := b.refresh(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "* [retry]") {
+	if !strings.Contains(out.String(), " reconnecting") {
 		t.Fatal("missing connection state")
 	}
 	width, height = 60, 15
@@ -54,19 +53,64 @@ func TestStatusBarLifecycleAndResize(t *testing.T) {
 
 }
 
-func TestStatusBarLayoutAndTips(t *testing.T) {
-	now := time.Now()
-	b := &StatusBar{state: "Connected", cfg: session.ConnectionConfig{PortName: "/dev/cu.usbserial-long-device-name", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, mode: inputYMODEMTransfer}
-	for _, width := range []int{120, 80, 60, 40, 20} {
-		b.width = width
-		line := ansi.Strip(b.view(now))
-		if ansi.StringWidth(line) >= width {
-			t.Fatalf("width %d: %q", width, line)
+var statusTestConfig = session.ConnectionConfig{PortName: "/dev/cu.usbserial-1110", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}
+
+func TestStatusBarShowsPortSettingsTrafficAndHelp(t *testing.T) {
+	b := &StatusBar{width: 80, state: "Connected", cfg: statusTestConfig, traffic: func() (uint64, uint64) { return 1229, 34 * 1024 }}
+	b.sampleTraffic()
+	want := "cu.usbserial-1110 115200 8N1  rx 34K tx 1.3K"
+	want += strings.Repeat(" ", 79-len(want)-len("<C-p> h help")) + "<C-p> h help"
+	if got := b.view(); got != want {
+		t.Fatalf("view = %q, want %q", got, want)
+	}
+	b.color = true
+	if got := ansi.Strip(b.view()); got != want {
+		t.Fatalf("colored view = %q, want %q", got, want)
+	}
+}
+
+func TestStatusBarDropsTrafficThenHintThenTruncatesPort(t *testing.T) {
+	b := &StatusBar{state: "Connected", cfg: statusTestConfig, traffic: func() (uint64, uint64) { return 1229, 34 * 1024 }}
+	b.sampleTraffic()
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{80, "cu.usbserial-1110 115200 8N1  rx 34K tx 1.3K"},
+		{45, "cu.usbserial-1110 115200 8N1"},
+		{40, "cu.usbserial-1110 115200 8N1  <C-p> h"},
+		{30, "cu.usbserial-1110 115200 8N1"},
+		{20, "cu.usbs… 115200 8N1"},
+	} {
+		b.width = tc.width
+		line := b.view()
+		if ansi.StringWidth(line) >= tc.width {
+			t.Fatalf("width %d overflow: %q", tc.width, line)
 		}
-		if width >= 60 && (!strings.Contains(line, "Esc cancel") || !strings.Contains(line, "115200")) {
-			t.Fatalf("width %d loses tip/config: %q", width, line)
+		if got := strings.Join(strings.Fields(line), " "); !strings.HasPrefix(got, strings.Join(strings.Fields(tc.want), " ")) {
+			t.Fatalf("width %d: %q, want prefix %q", tc.width, line, tc.want)
 		}
-		t.Logf("%d: %s", width, line)
+		if tc.width < 80 && strings.Contains(line, "rx ") {
+			t.Fatalf("width %d keeps traffic: %q", tc.width, line)
+		}
+	}
+}
+
+func TestStatusBarHintsFollowMode(t *testing.T) {
+	b := &StatusBar{width: 80, state: "Connected", cfg: statusTestConfig}
+	for _, tc := range []struct {
+		mode inputState
+		want string
+	}{
+		{inputNormal, "<C-p> h help"},
+		{inputYMODEMUploadPath, "Tab complete  Enter send  Esc cancel"},
+		{inputYMODEMTransfer, "Esc cancel"},
+		{inputCancellingTransfer, "canceling…"},
+	} {
+		b.update("", tc.mode)
+		if line := b.view(); !strings.HasSuffix(line, "  "+tc.want) {
+			t.Fatalf("mode %d: %q, want hint %q", tc.mode, line, tc.want)
+		}
 	}
 }
 
@@ -136,62 +180,6 @@ func TestStatusBarDisabledForRedirectedOutput(t *testing.T) {
 	}
 }
 
-func TestStatusBarTipsFollowModeAndRemainReadable(t *testing.T) {
-	now := time.Now()
-	b := &StatusBar{}
-	first, _ := b.tip(now)
-	if next, _ := b.tip(now.Add(time.Second)); next != first {
-		t.Fatal("tip changed during normal refresh")
-	}
-	if next, _ := b.tip(now.Add(8 * time.Second)); next == first {
-		t.Fatal("tip repeated immediately")
-	}
-	b.update("Connected", inputYMODEMUploadPath)
-	selection, _ := b.tip(now)
-	for _, key := range []string{"Tab", "<C-c>", "Enter", "Esc"} {
-		if !strings.Contains(selection, key) {
-			t.Fatalf("missing %s in %q", key, selection)
-		}
-	}
-	b.update("", inputYMODEMTransfer)
-	if tip, _ := b.tip(now); tip != "Esc cancel transfer" {
-		t.Fatalf("transfer tip: %q", tip)
-	}
-	b.update("", inputNormal)
-	if tip, _ := b.tip(now); tip != "" && !strings.HasPrefix(tip, "<C-p>") {
-		t.Fatalf("normal tip: %q", tip)
-	}
-}
-
-func TestStatusBarTipsSometimesStayQuiet(t *testing.T) {
-	now := time.Now()
-	b := &StatusBar{}
-	last, _ := b.tip(now)
-	if last == "" {
-		t.Fatal("first tip should be visible")
-	}
-	hidden, visible := 0, 0
-	for range 500 {
-		now = now.Add(b.tipDuration)
-		tip, compact := b.tip(now)
-		if tip == "" {
-			hidden++
-			if compact != "" || b.tipDuration < tipHiddenMin || b.tipDuration >= tipHiddenMax {
-				t.Fatalf("quiet period: compact %q, duration %v", compact, b.tipDuration)
-			}
-			continue
-		}
-		visible++
-		if tip == last {
-			t.Fatalf("tip repeated after a visible or quiet period: %q", tip)
-		}
-		last = tip
-	}
-	if hidden == 0 || visible == 0 {
-		t.Fatalf("hidden %d, visible %d", hidden, visible)
-	}
-}
-
 func TestYMODEMProgressRemainsSeparateFromStatusBar(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -218,111 +206,64 @@ func TestYMODEMProgressRemainsSeparateFromStatusBar(t *testing.T) {
 	}
 }
 
-func TestStatusBarTrafficAndWindowRate(t *testing.T) {
-	now := time.Now()
-	b := &StatusBar{state: "Connected", cfg: session.ConnectionConfig{PortName: "/dev/cu.usbserial", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}, tipChanged: now, samples: []trafficSample{{at: now.Add(-2 * time.Second)}}, traffic: func() (uint64, uint64) { return 1024, 3072 }}
-	b.sampleTraffic(now)
-	for _, width := range []int{160, 100, 80, 60, 40, 20, 160} {
-		b.width = width
-		line := ansi.Strip(b.view(now))
-		if ansi.StringWidth(line) >= width {
-			t.Fatalf("width %d overflow: %q", width, line)
+func TestHumanSizeMatchesLsH(t *testing.T) {
+	for _, tc := range []struct {
+		n    uint64
+		want string
+	}{
+		{0, "0"}, {1023, "1023"}, {1024, "1.0K"}, {1229, "1.3K"}, {1300, "1.3K"},
+		{10 * 1024, "10K"}, {34*1024 + 1, "35K"}, {5*1024*1024 + 600*1024, "5.6M"}, {3 << 30, "3.0G"},
+	} {
+		if got := humanSize(tc.n); got != tc.want {
+			t.Fatalf("humanSize(%d) = %q, want %q", tc.n, got, tc.want)
 		}
-		if width >= 100 && !strings.Contains(line, "cu.usbserial/115200/8N1 · TX 1.0 KiB · RX 3.0 KiB · 2.0 KiB/s") {
-			t.Fatalf("missing device/runtime groups: %q", line)
-		}
-		if width <= 60 && strings.Contains(line, "TX ") {
-			t.Fatalf("runtime should be hidden on narrow terminal: %q", line)
-		}
-		if strings.Contains(line, "TX ") != strings.Contains(line, "2.0 KiB/s") {
-			t.Fatalf("runtime must be shown as a whole: %q", line)
-		}
-		t.Logf("%d: %s", width, line)
 	}
 }
 
-func TestTrafficRateTracksBurstAndReturnsToZero(t *testing.T) {
-	start := time.Now()
-	var tx, rx uint64
-	b := &StatusBar{traffic: func() (uint64, uint64) { return tx, rx }}
-	b.sampleTraffic(start)
-	tx, rx = 1024, 1024
-	b.sampleTraffic(start.Add(200 * time.Millisecond))
-	if b.rate != 10240 {
-		t.Fatalf("startup rate = %v, want 10240 B/s", b.rate)
-	}
-	for tick := 2; tick <= 10; tick++ {
-		b.sampleTraffic(start.Add(time.Duration(tick) * 200 * time.Millisecond))
-	}
-	if b.rate != 1024 {
-		t.Fatalf("two-second rate = %v, want 1024 B/s", b.rate)
-	}
-	b.sampleTraffic(start.Add(2100 * time.Millisecond))
-	if b.rate != 512 {
-		t.Fatalf("interpolated rate = %v, want 512 B/s", b.rate)
-	}
-	b.sampleTraffic(start.Add(2200 * time.Millisecond))
-	if b.rate != 0 || b.tx != 1024 || b.rx != 1024 {
-		t.Fatalf("idle: rate=%v TX=%d RX=%d", b.rate, b.tx, b.rx)
-	}
-	// After a long idle period the next burst still uses only the recent window.
-	for tick := 12; tick <= 50; tick++ {
-		b.sampleTraffic(start.Add(time.Duration(tick) * 200 * time.Millisecond))
-	}
-	tx += 2048
-	b.sampleTraffic(start.Add(10200 * time.Millisecond))
-	if b.rate != 1024 {
-		t.Fatalf("new burst rate = %v, want 1024 B/s", b.rate)
-	}
-}
-
-func TestStatusBarConnectionMarkerKeepsTips(t *testing.T) {
-	for _, state := range []struct{ name, text string }{{"Connected", "up"}, {"Reconnecting", "retry"}, {"Disconnected", "down"}} {
-		b := &StatusBar{width: 120, state: state.name, cfg: session.ConnectionConfig{PortName: "/dev/cu.usbserial", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}}
-		line := b.view(time.Now())
-		if !strings.HasPrefix(line, "* ["+state.text+"] cu.usbserial/") || !strings.Contains(line, "<C-p> ") {
-			t.Fatalf("%s: %q", state.name, line)
+func TestStatusBarShowsStateOnlyWhenNotConnected(t *testing.T) {
+	for _, tc := range []struct{ state, want string }{
+		{"Connected", "cu.usbserial-1110 115200 8N1  "},
+		{"Reconnecting", "cu.usbserial-1110 115200 8N1 reconnecting  "},
+		{"Disconnected", "cu.usbserial-1110 115200 8N1 disconnected  "},
+	} {
+		b := &StatusBar{width: 80, state: tc.state, cfg: statusTestConfig}
+		if line := b.view(); !strings.HasPrefix(line, tc.want) {
+			t.Fatalf("%s: %q, want prefix %q", tc.state, line, tc.want)
 		}
 		b.color = true
-		line = ansi.Strip(b.view(time.Now()))
-		if !strings.HasPrefix(line, "* cu.usbserial/") || !strings.Contains(line, "<C-p> ") {
-			t.Fatalf("colored %s: %q", state.name, line)
+		if line := ansi.Strip(b.view()); !strings.HasPrefix(line, tc.want) {
+			t.Fatalf("colored %s: %q, want prefix %q", tc.state, line, tc.want)
 		}
 	}
 }
 
-func TestStatusBarSearchInlineAndActiveBadge(t *testing.T) {
-	b := &StatusBar{width: 80, state: "Connected", mode: inputSearch, cfg: session.ConnectionConfig{PortName: "/dev/cu.usbserial", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}}
+func TestStatusBarSearchInlineAndActiveQuery(t *testing.T) {
+	b := &StatusBar{width: 80, state: "Connected", mode: inputSearch, cfg: statusTestConfig}
 	b.search = statusSearch{input: "error", cursor: 5}
-	line := b.view(time.Now())
-	if !strings.HasPrefix(line, "/ error▏") || !strings.Contains(line, "Enter apply") {
+	line := b.view()
+	if !strings.HasPrefix(line, "/error▏") || !strings.HasSuffix(line, "  Enter apply  <C-c> clear  Esc cancel") {
 		t.Fatalf("search view = %q", line)
 	}
 	if ansi.StringWidth(line) > 79 {
 		t.Fatalf("search view exceeded width: %d > 79 (%q)", ansi.StringWidth(line), line)
 	}
-
 	b.color = true
-	colored := ansi.Strip(b.view(time.Now()))
-	if !strings.HasPrefix(colored, "/ error▏") {
-		t.Fatalf("colored search view = %q", colored)
+	if colored := ansi.Strip(b.view()); colored != line {
+		t.Fatalf("colored search view = %q, want %q", colored, line)
 	}
 
-	// Narrow width fits cleanly without wrapping.
 	b.width = 24
 	b.search = statusSearch{input: "very-long-search-keyword", cursor: 24}
-	narrow := ansi.Strip(b.view(time.Now()))
-	if ansi.StringWidth(narrow) > 23 {
+	if narrow := ansi.Strip(b.view()); ansi.StringWidth(narrow) > 23 {
 		t.Fatalf("narrow search view exceeded width: %d > 23 (%q)", ansi.StringWidth(narrow), narrow)
 	}
 
-	// Normal mode keeps active search badge visible instead of rotating tips.
+	// An applied query replaces the help hint, like less shows its pattern.
 	b.width = 80
 	b.mode = inputNormal
 	b.search = statusSearch{activeQuery: "error"}
-	badge := ansi.Strip(b.view(time.Now()))
-	if !strings.Contains(badge, "/error · <C-p> /") {
-		t.Fatalf("expected active search badge, got %q", badge)
+	if badge := ansi.Strip(b.view()); !strings.HasSuffix(badge, "  /error") {
+		t.Fatalf("expected active query, got %q", badge)
 	}
 }
 
@@ -346,7 +287,7 @@ func TestStatusBarClearResetsRegionAndRedrawsFooter(t *testing.T) {
 	}
 	got := out.String()
 	wantPrefix := "\x1b[0m\x1b[2J\x1b[3J\x1b[1;23r\x1b[H\x1b7\x1b[24;1H\x1b[0m\x1b[2K"
-	if !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, "\x1b8") || !strings.Contains(got, "115200/8N1") {
+	if !strings.HasPrefix(got, wantPrefix) || !strings.HasSuffix(got, "\x1b8") || !strings.Contains(got, "115200 8N1") {
 		t.Fatalf("clear output = %q", got)
 	}
 
