@@ -467,7 +467,7 @@ func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
 	waitForCondition(t, func() bool {
 		return strings.Contains(output.String(), "BEFORE ERROR\n")
 	})
-	if strings.Contains(output.String(), defaultHighlightSeq) {
+	if strings.Contains(output.String(), highlightSeq) {
 		t.Fatalf("unexpected highlight before Enter: %q", output.String())
 	}
 
@@ -480,14 +480,14 @@ func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
 	})
 	endpoint.events <- session.Received{Data: []byte("AFTER ERROR\n")}
 	waitForCondition(t, func() bool {
-		return strings.Contains(output.String(), "AFTER "+defaultHighlightSeq+"ERR"+resetSGRSeq+"OR\n")
+		return strings.Contains(output.String(), "AFTER "+highlightSeq+"ERR"+resetSGRSeq+"OR\n")
 	})
 
 	// Cross-chunk match and partial prefix flush timer work end-to-end.
 	endpoint.events <- session.Received{Data: []byte("er")}
 	endpoint.events <- session.Received{Data: []byte("r!")}
 	waitForCondition(t, func() bool {
-		return strings.Count(output.String(), defaultHighlightSeq) == 2
+		return strings.Count(output.String(), highlightSeq) == 2
 	})
 	endpoint.events <- session.Received{Data: []byte("er")}
 	waitForCondition(t, func() bool {
@@ -503,7 +503,7 @@ func TestRawFrontendLiveSearchHighlightAndCancel(t *testing.T) {
 	})
 	endpoint.events <- session.Received{Data: []byte("WARN err")}
 	waitForCondition(t, func() bool {
-		return strings.Contains(output.String(), "WARN "+defaultHighlightSeq+"err"+resetSGRSeq)
+		return strings.Contains(output.String(), "WARN "+highlightSeq+"err"+resetSGRSeq)
 	})
 
 	// Re-open search (starts empty) and hit Enter immediately to clear highlighting cleanly.
@@ -595,7 +595,7 @@ func TestRawFrontendClearScreenShortcutsAndOnClear(t *testing.T) {
 			}
 			endpoint.events <- session.Received{Data: []byte("ERR")}
 			waitForCondition(t, func() bool {
-				return strings.Contains(output.String(), defaultHighlightSeq+"ERR"+resetSGRSeq)
+				return strings.Contains(output.String(), highlightSeq+"ERR"+resetSGRSeq)
 			})
 			if len(endpoint.sentBytes()) != 0 {
 				t.Fatalf("clear shortcut leaked bytes to serial port: %v", endpoint.sentBytes())

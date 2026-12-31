@@ -309,7 +309,7 @@ func (b *StatusBar) view() string {
 
 	right, compact, rightColor := b.hint()
 	if query := sanitizeSingleLine(b.search.activeQuery); query != "" {
-		right, compact, rightColor = "/"+query, "/"+ansi.Truncate(query, max(4, width/4), "…"), "1;33"
+		right, compact, rightColor = "/"+query, "/"+ansi.Truncate(query, max(4, width/4), "…"), "1"
 	}
 	essential := ansi.StringWidth(prefix + port + settings + state)
 	fits := func(right, traffic string) bool {
@@ -418,7 +418,7 @@ func (b *StatusBar) searchView(width int) string {
 	if !b.color {
 		return left + gap + right
 	}
-	return "/" + before + b.paint("▏", "1;33") + after + gap + b.paint(right, "2")
+	return "/" + before + b.paint("▏", "1") + after + gap + b.paint(right, "2")
 }
 
 // hint returns the full and compact key hint for the input mode, and its SGR.

@@ -13,10 +13,12 @@ import (
 )
 
 const (
-	defaultHighlightSeq = "\x1b[1;30;43m"
-	monochromeHighlight = "\x1b[7m"
-	maxTrackedSGRBytes  = 256
-	resetSGRSeq         = "\x1b[0m"
+	// Reverse video marks matches as less does. It swaps the terminal's own
+	// foreground and background, so it reads on light and dark themes and
+	// needs no color.
+	highlightSeq       = "\x1b[7m"
+	maxTrackedSGRBytes = 256
+	resetSGRSeq        = "\x1b[0m"
 )
 
 type highlightRune struct {
@@ -40,11 +42,9 @@ type highlightWriter struct {
 }
 
 func newHighlightWriter(dst io.Writer) *highlightWriter {
-	seq := defaultHighlightSeq
+	seq := highlightSeq
 	if strings.EqualFold(os.Getenv("TERM"), "dumb") {
 		seq = ""
-	} else if os.Getenv("NO_COLOR") != "" {
-		seq = monochromeHighlight
 	}
 	return newHighlightWriterWithStyle(dst, seq)
 }
