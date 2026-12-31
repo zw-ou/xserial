@@ -206,6 +206,63 @@ func TestYMODEMProgressRemainsSeparateFromStatusBar(t *testing.T) {
 	}
 }
 
+func TestStatusBarMarksPendingPrefixLikeTmux(t *testing.T) {
+	b := &StatusBar{width: 80, state: "Connected", cfg: statusTestConfig, mode: inputAfterPrefix}
+	if line := b.view(); !strings.HasPrefix(line, "<C-p> cu.usbserial-1110 115200 8N1  ") || !strings.HasSuffix(line, "  h help") {
+		t.Fatalf("pending prefix view = %q", line)
+	}
+	b.color = true
+	if line := b.view(); !strings.HasPrefix(line, "\x1b[7m<C-p>\x1b[0m ") {
+		t.Fatalf("pending prefix must be reverse video: %q", line)
+	}
+	// On a narrow terminal the marker stays and the port name gives way.
+	b.color, b.width = false, 20
+	if line := b.view(); !strings.HasPrefix(line, "<C-p> ") || ansi.StringWidth(line) >= 20 {
+		t.Fatalf("narrow pending prefix view = %q", line)
+	}
+}
+
+func TestRawFrontendShowsPrefixUntilTheNextKey(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	endpoint := &fakeEndpoint{events: make(chan session.Event), cancel: cancel}
+	input, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer writer.Close()
+	var footer lockedBuffer
+	bar := &StatusBar{dst: &footer, parser: ansi.NewParser(), size: func() (int, int, error) { return 80, 24, nil }}
+	frontend := New(Config{Terminal: &fakeTerminal{}, Input: input, Output: &bytes.Buffer{}, Local: &bytes.Buffer{}, StatusBar: bar, Connection: statusTestConfig})
+	done := make(chan error, 1)
+	go func() { done <- frontend.Run(ctx, endpoint) }()
+	lastLine := func() string {
+		bar.mu.Lock()
+		defer bar.mu.Unlock()
+		return bar.lastLine
+	}
+
+	waitForCondition(t, func() bool { return strings.HasPrefix(lastLine(), "cu.usbserial-1110 ") })
+	if _, err := writer.Write([]byte{DefaultPrefixKey}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, func() bool { return strings.HasPrefix(ansi.Strip(lastLine()), "<C-p> cu.usbserial-1110 ") })
+	// An unbound key goes to the device together with the prefix and clears the marker.
+	if _, err := writer.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, func() bool {
+		return bytes.Equal(endpoint.sentBytes(), []byte{DefaultPrefixKey, 'x'}) && strings.HasPrefix(lastLine(), "cu.usbserial-1110 ")
+	})
+	if _, err := writer.Write([]byte{DefaultPrefixKey, 'q'}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHumanSizeMatchesLsH(t *testing.T) {
 	for _, tc := range []struct {
 		n    uint64

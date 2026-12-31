@@ -216,6 +216,24 @@ func (b *StatusBar) update(state string, mode inputState) {
 	b.mode = mode
 }
 
+// setMode changes the input mode and redraws at once, so a pending prefix key
+// shows without waiting for the refresh timer.
+func (b *StatusBar) setMode(mode inputState) error {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.mode == mode {
+		return nil
+	}
+	b.mode = mode
+	if !b.started {
+		return nil
+	}
+	return b.drawLocked()
+}
+
 func (b *StatusBar) isActive() bool {
 	if b == nil {
 		return false
@@ -258,14 +276,20 @@ func (b *StatusBar) drawLocked() error {
 }
 
 // view lays out "cu.usbserial-1110 115200 8N1  rx 34K tx 1.2K    <C-p> h help".
-// The connection state appears only when it is not connected. As the terminal
-// narrows, traffic goes first, then the hint, then the port name is truncated.
+// The connection state appears only when it is not connected. While the prefix
+// key waits for its command, a reverse-video "<C-p>" leads the line, as tmux
+// marks a pending prefix. As the terminal narrows, traffic goes first, then
+// the hint, then the port name is truncated.
 func (b *StatusBar) view() string {
 	width := max(1, b.width-1)
 	if b.mode == inputSearch {
 		return b.searchView(width)
 	}
 	port := filepath.Base(sanitizeSingleLine(b.cfg.PortName))
+	prefix := ""
+	if b.mode == inputAfterPrefix {
+		prefix = prefixIndicator
+	}
 	parity := "N"
 	if b.cfg.Parity != "" {
 		parity = strings.ToUpper(b.cfg.Parity[:1])
@@ -287,7 +311,7 @@ func (b *StatusBar) view() string {
 	if query := sanitizeSingleLine(b.search.activeQuery); query != "" {
 		right, compact, rightColor = "/"+query, "/"+ansi.Truncate(query, max(4, width/4), "…"), "1;33"
 	}
-	essential := ansi.StringWidth(port + settings + state)
+	essential := ansi.StringWidth(prefix + port + settings + state)
 	fits := func(right, traffic string) bool {
 		used := essential + ansi.StringWidth(traffic)
 		if right != "" {
@@ -304,20 +328,24 @@ func (b *StatusBar) view() string {
 	default:
 		right, traffic = "", ""
 	}
-	port = ansi.Truncate(port, max(1, width-ansi.StringWidth(settings+state)), "…")
-	left := ansi.Truncate(port+settings+state+traffic, width, "…")
-	if right == "" {
-		if !b.color {
-			return left
+	port = ansi.Truncate(port, max(1, width-ansi.StringWidth(prefix+settings+state)), "…")
+	left := ansi.Truncate(prefix+port+settings+state+traffic, width, "…")
+	styled := left
+	if b.color {
+		if prefix != "" {
+			prefix = b.paint(prefixIndicator[:len(prefixIndicator)-1], "7") + " "
 		}
-		return ansi.Truncate(b.paint(port, "1")+b.paint(settings, "2")+b.paint(state, stateColor)+b.paint(traffic, "2"), width, "…")
+		styled = ansi.Truncate(prefix+b.paint(port, "1")+b.paint(settings, "2")+b.paint(state, stateColor)+b.paint(traffic, "2"), width, "…")
+	}
+	if right == "" {
+		return styled
 	}
 	gap := strings.Repeat(" ", max(2, width-ansi.StringWidth(left)-ansi.StringWidth(right)))
-	if !b.color {
-		return left + gap + right
-	}
-	return b.paint(port, "1") + b.paint(settings, "2") + b.paint(state, stateColor) + b.paint(traffic, "2") + gap + b.paint(right, rightColor)
+	return styled + gap + b.paint(right, rightColor)
 }
+
+// prefixIndicator leads the status line while the prefix key is pending.
+const prefixIndicator = "<C-p> "
 
 // paint wraps text in an SGR sequence. Plain ANSI attributes follow the
 // terminal's own palette.
@@ -402,6 +430,9 @@ func (b *StatusBar) hint() (string, string, string) {
 		return "Esc cancel", "Esc cancel", "2"
 	case inputCancellingTransfer:
 		return "canceling…", "canceling…", "2"
+	case inputAfterPrefix:
+		// The prefix is already pressed; name the next key only.
+		return "h help", "h", "2"
 	}
 	return "<C-p> h help", "<C-p> h", "2"
 }

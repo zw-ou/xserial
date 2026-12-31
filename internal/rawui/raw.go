@@ -333,11 +333,17 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 			case inputNormal:
 				if result.b == f.cfg.PrefixKey {
 					state = inputAfterPrefix
+					if err := bar.setMode(state); err != nil {
+						return err
+					}
 				} else if err := endpoint.Send(ctx, []byte{result.b}); err != nil && !errors.Is(err, session.ErrDisconnected) {
 					return err
 				}
 			case inputAfterPrefix:
 				state = inputNormal
+				if err := bar.setMode(state); err != nil {
+					return err
+				}
 				if result.b == f.cfg.PrefixKey {
 					if err := endpoint.Send(ctx, []byte{f.cfg.PrefixKey}); err != nil && !errors.Is(err, session.ErrDisconnected) {
 						return err
@@ -421,6 +427,9 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 					}
 					if result.b == f.cfg.PrefixKey {
 						state = inputAfterPrefix
+						if err := bar.setMode(state); err != nil {
+							return err
+						}
 					} else if err := endpoint.Send(ctx, []byte{result.b}); err != nil && !errors.Is(err, session.ErrDisconnected) {
 						return err
 					}
@@ -470,6 +479,9 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 					cancelSelection()
 					if result.b == f.cfg.PrefixKey {
 						state = inputAfterPrefix
+						if err := bar.setMode(state); err != nil {
+							return err
+						}
 					} else if err := endpoint.Send(ctx, []byte{result.b}); err != nil && !errors.Is(err, session.ErrDisconnected) {
 						return err
 					}
