@@ -42,6 +42,7 @@ type connOptions struct {
 	favoritesPath string
 	framing       hexdata.FrameConfig
 	recordPath    string
+	prefixKey     byte
 }
 
 type connFlags struct {
@@ -55,6 +56,7 @@ type connFlags struct {
 	favoritesPath string
 	frameRule     string
 	recordPath    string
+	prefix        string
 }
 
 const (
@@ -74,8 +76,11 @@ func bindConnFlags(cmd *cobra.Command, flags *connFlags) {
 	cmd.Flags().StringVar(&flags.favoritesPath, "commands", "", "command favorites JSON file (default: user config directory)")
 	cmd.Flags().StringVar(&flags.frameRule, "frame", "chunk", "RX framing: chunk, fixed:N, delimiter:HEX, length:OFFSET:WIDTH:OVERHEAD:le|be, modbus-read")
 	cmd.Flags().StringVar(&flags.recordPath, "record", "", "record original RX/TX and connection events to a new .xsr file")
+	cmd.Flags().StringVar(&flags.prefix, "prefix", "C-p", "RawUI prefix key for local commands, such as C-a")
 	cmd.MarkFlagsMutuallyExclusive("chop-long-lines", "TUI")
 	cmd.MarkFlagsMutuallyExclusive("chop-long-lines", "workbench")
+	cmd.MarkFlagsMutuallyExclusive("prefix", "TUI")
+	cmd.MarkFlagsMutuallyExclusive("prefix", "workbench")
 	cmd.MarkFlagsMutuallyExclusive("hexdump", "TUI")
 	cmd.MarkFlagsMutuallyExclusive("workbench", "TUI")
 	cmd.MarkFlagsMutuallyExclusive("workbench", "hexdump")
@@ -276,6 +281,7 @@ func buildFrontend(
 		Input:         os.Stdin,
 		Output:        deviceOutput,
 		StatusBar:     statusBar,
+		PrefixKey:     opts.prefixKey,
 		Local:         logger,
 		Logger:        logger,
 		TimeFormat:    opts.timeFormat,

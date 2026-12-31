@@ -324,3 +324,26 @@ func TestRootChopLongLinesFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestRootPrefixFlag(t *testing.T) {
+	run := func(args ...string) (connOptions, error) {
+		var got connOptions
+		cmd := newRootCommand(rootDependencies{conn: func(_ context.Context, opts connOptions) error { got = opts; return nil }})
+		cmd.SetArgs(append([]string{"test-port"}, args...))
+		return got, cmd.Execute()
+	}
+	if got, err := run(); err != nil || got.prefixKey != 0x10 {
+		t.Fatalf("default prefix = %#x, %v", got.prefixKey, err)
+	}
+	if got, err := run("--prefix", "C-a"); err != nil || got.prefixKey != 0x01 {
+		t.Fatalf("--prefix C-a = %#x, %v", got.prefixKey, err)
+	}
+	if _, err := run("--prefix", "C-u"); err == nil || !strings.Contains(err.Error(), "upload") {
+		t.Fatalf("--prefix C-u error = %v", err)
+	}
+	for _, mode := range []string{"--TUI", "--workbench"} {
+		if _, err := run("--prefix", "C-a", mode); err == nil || !strings.Contains(err.Error(), "prefix") {
+			t.Fatalf("--prefix with %s: %v", mode, err)
+		}
+	}
+}

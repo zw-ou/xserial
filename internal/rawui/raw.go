@@ -112,7 +112,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 
 	bar := f.cfg.StatusBar
 	defer func() { runErr = errors.Join(runErr, bar.close()) }()
-	if err := bar.start(f.cfg.Connection); err != nil {
+	if err := bar.start(f.cfg.Connection, prefixLabel(f.cfg.PrefixKey)); err != nil {
 		return fmt.Errorf("start status bar: %w", err)
 	}
 	var refresh <-chan time.Time
@@ -384,7 +384,7 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 						printLocalLine(f.cfg.Local, "")
 						printLocalLine(f.cfg.Local, fmt.Sprintf("Port: %s  Baud: %d  Data bits: %d  Parity: %s  Stop bits: %s", cfg.PortName, cfg.BaudRate, cfg.DataBits, cfg.Parity, cfg.StopBits))
 					case actionHelp:
-						printHelp(f.cfg.Local)
+						printHelp(f.cfg.Local, prefixLabel(f.cfg.PrefixKey))
 					case actionYMODEMUpload:
 						ymodemMode = true
 						path = pathPrompt{line: []rune(lastUploadPath), cursor: len([]rune(lastUploadPath)), allSelected: lastUploadPath != ""}
@@ -546,13 +546,13 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 	}
 }
 
-func printHelp(w io.Writer) {
+func printHelp(w io.Writer, prefix string) {
 	printLocalLine(w, "")
 	printLocalLine(w, "Commands:")
 	for _, command := range localCommands {
-		printLocalLine(w, fmt.Sprintf("  <C-p> %-8s %s", command.label, command.description))
+		printLocalLine(w, fmt.Sprintf("  %s %-8s %s", prefix, command.label, command.description))
 	}
-	printLocalLine(w, "  <C-p> <C-p>    send <C-p>")
+	printLocalLine(w, fmt.Sprintf("  %s %-8s send %s", prefix, prefix, prefix))
 	printLocalLine(w, "  Esc            cancel search, file selection, or transfer")
 	printLocalLine(w, "  <C-c>          clear search keyword or upload path during input")
 	printLocalLine(w, "  Tab / ↑↓       complete or select upload path")

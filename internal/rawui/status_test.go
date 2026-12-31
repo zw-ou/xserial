@@ -17,7 +17,7 @@ func TestStatusBarLifecycleAndResize(t *testing.T) {
 	width, height := 80, 24
 	b := &StatusBar{dst: &out, parser: ansi.NewParser(), size: func() (int, int, error) { return width, height, nil }}
 	cfg := session.ConnectionConfig{PortName: "/dev/cu.usbserial", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"}
-	if err := b.start(cfg); err != nil {
+	if err := b.start(cfg, "<C-p>"); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); !strings.Contains(got, "\x1b[1;23r") || !strings.Contains(got, "115200 8N1") || strings.Contains(got, "1049") {
@@ -162,7 +162,7 @@ func TestStatusBarDisabledForRedirectedOutput(t *testing.T) {
 	}
 	defer local.Close()
 	b := NewStatusBar(output, local, nil)
-	if err := b.start(session.ConnectionConfig{}); err != nil {
+	if err := b.start(session.ConnectionConfig{}, "<C-p>"); err != nil {
 		t.Fatal(err)
 	}
 	if b.active {

@@ -32,6 +32,7 @@ type StatusBar struct {
 	lastLine      string
 	cfg           session.ConnectionConfig
 	state         string
+	prefix        string // label of the prefix key, such as "<C-p>"
 	mode          inputState
 	color         bool
 	traffic       func() (tx, rx uint64)
@@ -86,14 +87,14 @@ func (w *statusWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
-func (b *StatusBar) start(cfg session.ConnectionConfig) error {
+func (b *StatusBar) start(cfg session.ConnectionConfig, prefix string) error {
 	if b == nil || b.size == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.started = true
-	b.cfg, b.state = cfg, "Connected"
+	b.cfg, b.state, b.prefix = cfg, "Connected", prefix
 	b.sampleTraffic()
 	return b.drawLocked()
 }
@@ -268,8 +269,8 @@ func (b *StatusBar) drawLocked() error {
 
 // view lays out "cu.usbserial-1110 115200 8N1  rx 34K tx 1.2K    <C-p> h help".
 // The connection state appears only when it is not connected. While the prefix
-// key waits for its command, a reverse-video "<C-p>" leads the line, as tmux
-// marks a pending prefix. As the terminal narrows, traffic goes first, then
+// key waits for its command, the prefix key in reverse video leads the line,
+// as tmux marks a pending prefix. As the terminal narrows, traffic goes first, then
 // the hint, then the port name is truncated.
 func (b *StatusBar) view() string {
 	width := max(1, b.width-1)
@@ -279,7 +280,7 @@ func (b *StatusBar) view() string {
 	port := filepath.Base(sanitizeSingleLine(b.cfg.PortName))
 	prefix := ""
 	if b.mode == inputAfterPrefix {
-		prefix = prefixIndicator
+		prefix = b.prefixLabel() + " "
 	}
 	parity := "N"
 	if b.cfg.Parity != "" {
@@ -324,7 +325,7 @@ func (b *StatusBar) view() string {
 	styled := left
 	if b.color {
 		if prefix != "" {
-			prefix = b.paint(prefixIndicator[:len(prefixIndicator)-1], "7") + " "
+			prefix = b.paint(b.prefixLabel(), "7") + " "
 		}
 		styled = ansi.Truncate(prefix+b.paint(port, "1")+b.paint(settings, "2")+b.paint(state, stateColor)+b.paint(traffic, "2"), width, "…")
 	}
@@ -335,8 +336,12 @@ func (b *StatusBar) view() string {
 	return styled + gap + b.paint(right, rightColor)
 }
 
-// prefixIndicator leads the status line while the prefix key is pending.
-const prefixIndicator = "<C-p> "
+func (b *StatusBar) prefixLabel() string {
+	if b.prefix == "" {
+		return prefixLabel(DefaultPrefixKey)
+	}
+	return b.prefix
+}
 
 // paint wraps text in an SGR sequence. Plain ANSI attributes follow the
 // terminal's own palette.
@@ -425,7 +430,7 @@ func (b *StatusBar) hint() (string, string, string) {
 		// The prefix is already pressed; name the next key only.
 		return "h help", "h", "2"
 	}
-	return "<C-p> h help", "<C-p> h", "2"
+	return b.prefixLabel() + " h help", b.prefixLabel() + " h", "2"
 }
 
 // sampleTraffic runs on the 200 ms refresh timer, independently of terminal

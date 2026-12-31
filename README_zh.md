@@ -107,6 +107,7 @@ agent 会启动 stdio 进程，并自动启动或复用本机会话 daemon。如
 | 全屏控制台（Beta） | `xserial /dev/ttyUSB0 --TUI` |
 | 二进制工作台 | `xserial /dev/ttyUSB0 --workbench` |
 | 截断 RawUI 长行 | `xserial /dev/ttyUSB0 -S` |
+| 用 `<C-a>` 作前缀键 | `xserial /dev/ttyUSB0 --prefix C-a` |
 | 带时间戳的 Hexdump | `xserial /dev/ttyUSB0 --hexdump --time` |
 | 接收日志 | `xserial /dev/ttyUSB0 --log device.log` |
 | 录制 / 回放 | `xserial /dev/ttyUSB0 --record session.xsr` / `xserial replay session.xsr` |
@@ -119,6 +120,11 @@ agent 会启动 stdio 进程，并自动启动或复用本机会话 daemon。如
 调整窗口不会恢复已截掉的内容或重绘历史行。可配合 `--time`、`--hexdump` 使用，
 时间戳和 Hexdump 前缀也计入行宽。日志、录制、MCP 历史和重定向 stdout 仍保留完整内容。
 该选项不能与 `--TUI` 或 `--workbench` 同时使用。
+
+`--prefix` 把 RawUI 的前缀键从 `<C-p>` 改成别的键，适用于 VS Code 这类编辑器已占用 `<C-p>` 的终端。
+可用 `C-a` 到 `C-z` 以及 `` C-\ ``、`C-]`、`C-^`、`C-_`，也可写成 `^A` 或 `<C-a>`。
+`C-u`、`C-d` 是前缀后的命令键，`C-h`、`C-i`、`C-j`、`C-m` 是终端发送退格、Tab、回车时用的键，所以不能使用。
+连按两次前缀键会把它发给设备。帮助和底部栏会显示所选的键。该选项不能与 `--TUI` 或 `--workbench` 同时使用。
 
 <details>
 <summary>📸 截图与终端演示</summary>

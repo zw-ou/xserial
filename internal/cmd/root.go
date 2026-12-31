@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zw-ou/xserial/internal/hexdata"
+	"github.com/zw-ou/xserial/internal/rawui"
 	"github.com/zw-ou/xserial/internal/serialport"
 )
 
@@ -72,6 +73,9 @@ func newRootCommand(deps rootDependencies) *cobra.Command {
 			opts.workbench = flags.workbench
 			opts.favoritesPath = flags.favoritesPath
 			opts.recordPath = flags.recordPath
+			if opts.prefixKey, err = rawui.ParsePrefixKey(flags.prefix); err != nil {
+				return err
+			}
 			if flags.frameRule != "chunk" && !flags.workbench {
 				return errors.New("--frame requires --workbench")
 			}

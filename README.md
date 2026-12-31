@@ -109,6 +109,7 @@ Uploads detect the receiver's baud rate. If the device's `C` polls do not arrive
 | Full-screen console (Beta) | `xserial /dev/ttyUSB0 --TUI` |
 | Binary workbench | `xserial /dev/ttyUSB0 --workbench` |
 | Truncate long RawUI lines | `xserial /dev/ttyUSB0 -S` |
+| Use `<C-a>` as the prefix key | `xserial /dev/ttyUSB0 --prefix C-a` |
 | Hexdump with timestamps | `xserial /dev/ttyUSB0 --hexdump --time` |
 | Receive log | `xserial /dev/ttyUSB0 --log device.log` |
 | Record / replay | `xserial /dev/ttyUSB0 --record session.xsr` / `xserial replay session.xsr` |
@@ -124,6 +125,14 @@ text or redraw previous lines. It also works with `--time` and `--hexdump`,
 including their prefixes in the width. Logs, recordings, MCP history, and
 redirected stdout remain complete. This option cannot be combined with `--TUI`
 or `--workbench`.
+
+`--prefix` changes the RawUI prefix key from `<C-p>`, for terminals where the
+editor already takes `<C-p>`, such as VS Code. It accepts `C-a` through `C-z`
+and `` C-\ ``, `C-]`, `C-^`, `C-_`, also written `^A` or `<C-a>`. `C-u` and
+`C-d` are commands after the prefix, and `C-h`, `C-i`, `C-j`, `C-m` are what
+terminals send for Backspace, Tab, and Enter, so they are rejected. Press the
+prefix twice to send it to the device. Help and the status bar show the chosen
+key. This option cannot be combined with `--TUI` or `--workbench`.
 
 <details>
 <summary>📸 Screenshots &amp; terminal demo</summary>
