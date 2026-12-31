@@ -43,6 +43,11 @@ func TestStatusBarLifecycleAndResize(t *testing.T) {
 	if strings.Contains(out.String(), "\x1b[14;1H") || !strings.Contains(out.String(), "\x1b[1;14r\x1b8") {
 		t.Fatalf("resize must restore the content cursor: %q", out.String())
 	}
+	// The terminal may have reflowed or moved the old row anywhere below the
+	// content cursor, so the resize erases that whole area.
+	if got := out.String(); !strings.HasPrefix(got, "\x1b7\x1b[r\x1b8\x1bD\x1bM\x1b7\x1b[B\x1b[0m\x1b[2K\x1b[J\x1b8\x1b[1;14r\x1b8") || strings.Contains(got, "\x1b[24;1H") {
+		t.Fatalf("resize must erase below the content cursor: %q", got)
+	}
 	out.Reset()
 	if err := b.close(); err != nil {
 		t.Fatal(err)

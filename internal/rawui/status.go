@@ -28,7 +28,6 @@ type StatusBar struct {
 	parser        *ansi.Parser
 	started       bool
 	active        bool
-	tmux          bool
 	width, height int
 	lastLine      string
 	cfg           session.ConnectionConfig
@@ -47,7 +46,7 @@ type statusSearch struct {
 }
 
 func NewStatusBar(output, local *os.File, traffic func() (tx, rx uint64)) *StatusBar {
-	b := &StatusBar{dst: local, traffic: traffic, color: localColorsEnabled(), parser: ansi.NewParser(), tmux: os.Getenv("TMUX") != ""}
+	b := &StatusBar{dst: local, traffic: traffic, color: localColorsEnabled(), parser: ansi.NewParser()}
 	b.parser.SetDataSize(1) // Only the parser state is needed, not OSC/DCS payloads.
 	b.Output = &statusWriter{bar: b, file: output}
 	b.Local = &statusWriter{bar: b, file: local}
@@ -125,33 +124,25 @@ func (b *StatusBar) resizeLocked() error {
 	if width == b.width && height == b.height {
 		return nil
 	}
-	var control strings.Builder
-	control.WriteString("\x1b7")
-	if b.active {
-		lastRow, rows := min(b.height, height), 1
-		if b.tmux {
-			switch {
-			case height < b.height:
-				// tmux removes the row below the content cursor when shrinking.
-				rows = 0
-			case height == b.height && width > 0 && width < b.width:
-				// Width reflow splits even unwrapped lines and keeps the footer
-				// at the bottom. Clear its entire old footprint before redrawing.
-				rows += strings.Count(ansi.Hardwrap(b.lastLine, width, true), "\n")
-			}
-		}
-		for row := max(1, lastRow-rows+1); row <= lastRow; row++ {
-			fmt.Fprintf(&control, "\x1b[%d;1H\x1b[0m\x1b[2K", row)
-		}
-	}
+	wasActive := b.active
 	b.width, b.height = width, height
 	b.active = width >= 12 && height >= 3
 	// Changing margins homes the cursor, so restore it before reserving the row.
-	control.WriteString("\x1b[r\x1b8")
-	if b.active {
+	var control strings.Builder
+	control.WriteString("\x1b7\x1b[r\x1b8")
+	if wasActive || b.active {
 		// IND followed by RI preserves an interior cursor. At the last row it
-		// scrolls once and leaves the cursor above the new status row.
+		// scrolls once and leaves a free row below the cursor.
 		control.WriteString("\x1bD\x1bM\x1b7")
+	}
+	if wasActive {
+		// Each resize lets the terminal reflow the old status row into several
+		// rows or move it with lines pulled from scrollback, differently per
+		// emulator. It always stays below the content cursor, so erase
+		// everything below the cursor line.
+		control.WriteString("\x1b[B\x1b[0m\x1b[2K\x1b[J\x1b8")
+	}
+	if b.active {
 		fmt.Fprintf(&control, "\x1b[1;%dr\x1b8", height-1)
 	}
 	_, err = io.WriteString(b.dst, control.String())
