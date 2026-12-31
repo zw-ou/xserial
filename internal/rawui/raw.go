@@ -309,6 +309,13 @@ func (f *Frontend) Run(ctx context.Context, endpoint session.Endpoint) (runErr e
 					"attempt", event.Attempt,
 					"reason", event.Reason,
 				)
+			case session.YMODEMBaudRate:
+				progress.endLine(f.cfg.Local)
+				if event.Err != nil {
+					f.cfg.Logger.Error("transfer.ymodem_baud_restore_failed", "baud", event.Configured, "error", event.Err)
+				} else {
+					f.cfg.Logger.Warn("transfer.ymodem_baud_rate", "baud", event.BaudRate, "configured", event.Configured)
+				}
 			case session.YMODEMFinished:
 				ymodemMode = false
 				state = inputNormal

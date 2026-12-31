@@ -128,6 +128,7 @@ type TransferStatus struct {
 	CRC32         string  `json:"crc32,omitempty"`
 	FailedFrames  int     `json:"failed_frames,omitempty"`
 	RetriedFrames int     `json:"retried_frames,omitempty"`
+	BaudRate      int     `json:"baud_rate,omitempty"`
 	DurationMS    int64   `json:"duration_ms"`
 	PreCursor     string  `json:"pre_cursor,omitempty"`
 	PostCursor    string  `json:"post_cursor,omitempty"`

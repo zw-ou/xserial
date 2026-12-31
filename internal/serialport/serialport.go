@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 
 	"github.com/zw-ou/xserial/internal/serialcfg"
 	"go.bug.st/serial"
@@ -84,7 +85,32 @@ func Open(name string, cfg Config) (Port, error) {
 		_ = port.Close()
 		return nil, fmt.Errorf("configure serial read cancellation: %w", err)
 	}
-	return port, nil
+	return &openPort{Port: port, mode: *mode}, nil
+}
+
+// openPort remembers the mode it was opened with, so the line rate can change
+// without touching the frame format.
+type openPort struct {
+	serial.Port
+	mu   sync.Mutex
+	mode serial.Mode
+}
+
+// SetBaudRate changes the line rate in place. The port stays open and its
+// DTR/RTS lines keep their state, so the device is not reset.
+func (p *openPort) SetBaudRate(baud int) error {
+	if baud <= 0 {
+		return fmt.Errorf("invalid baud rate %d", baud)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	mode := p.mode
+	mode.BaudRate = baud
+	if err := p.Port.SetMode(&mode); err != nil {
+		return err
+	}
+	p.mode = mode
+	return nil
 }
 
 func modeFromConfig(cfg Config) (*serial.Mode, error) {

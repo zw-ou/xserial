@@ -14,3 +14,5 @@ func (p *ownedPort) Close() error {
 	p.once.Do(func() { p.err = p.Port.Close() })
 	return p.err
 }
+
+func (p *ownedPort) Unwrap() Port { return p.Port }

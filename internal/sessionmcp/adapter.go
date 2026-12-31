@@ -149,6 +149,7 @@ func toTransferStatus(snap middleware.TransferSnapshot) debugsession.TransferSta
 		CRC32:         snap.CRC32,
 		FailedFrames:  snap.FailedFrames,
 		RetriedFrames: snap.RetriedFrames,
+		BaudRate:      snap.BaudRate,
 		DurationMS:    snap.DurationMS,
 		PreCursor:     snap.PreCursor,
 		PostCursor:    snap.PostCursor,

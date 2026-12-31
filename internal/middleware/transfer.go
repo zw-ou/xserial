@@ -19,6 +19,13 @@ const (
 	maxTrackedLeftoverBytes = 64 << 10
 )
 
+// Upload baud detection timing. Receivers poll with 'C' every 1 to 3 seconds;
+// variables so tests can shorten them.
+var (
+	ymodemProbeDwell = 3 * time.Second
+	ymodemProbeQuiet = 50 * time.Millisecond
+)
+
 type trackedTransfer struct {
 	transferID string
 	generation uint64
@@ -37,6 +44,7 @@ type trackedTransfer struct {
 	crc32        string
 	failedFrames int
 	retried      int
+	baudRate     int
 	finishedAt   time.Time
 	postCursor   string
 	leftover     []byte
@@ -98,6 +106,7 @@ func (tr *trackedTransfer) snapshotLocked() TransferSnapshot {
 		CRC32:         tr.crc32,
 		FailedFrames:  tr.failedFrames,
 		RetriedFrames: tr.retried,
+		BaudRate:      tr.baudRate,
 		DurationMS:    durationMS,
 		PreCursor:     tr.preCursor,
 		PostCursor:    tr.postCursor,
@@ -318,13 +327,65 @@ func (e *endpoint) startTransferInLoop(req transferRequest) (*activeTransferStat
 }
 
 func (e *endpoint) runYMODEMUpload(ctx context.Context, active *activeTransferState, tr *trackedTransfer, path string, stream *transferStream) {
-	stats, err := transfer.SendYMODEMFile(ctx, path, stream, func(written, total int64) {
-		tr.updateProgress(written, total)
-		e.emit(YMODEMProgress{Direction: "upload", Path: path, Written: written, Total: total})
-	}, func(retry transfer.YMODEMRetry) {
-		e.reportYMODEMRetry("upload", path, retry)
-	})
+	var stats transfer.YMODEMStats
+	restore, err := e.detectYMODEMReceiver(ctx, tr, path, stream)
+	if err == nil {
+		stats, err = transfer.SendYMODEMFile(ctx, path, stream, func(written, total int64) {
+			tr.updateProgress(written, total)
+			e.emit(YMODEMProgress{Direction: "upload", Path: path, Written: written, Total: total})
+		}, func(retry transfer.YMODEMRetry) {
+			e.reportYMODEMRetry("upload", path, retry)
+		})
+	}
+	// Restore before completion, so output after the transfer and the next
+	// keyboard or MCP write use the configured rate.
+	restore()
 	e.finishTransfer(active, stream, newYMODEMFinished("upload", path, stats, err))
+}
+
+// detectYMODEMReceiver probes line rates until the receiver's poll arrives,
+// when the port can change rate in place and the configured rate is known.
+// Otherwise SendYMODEMFile waits at the current rate, as before. The returned
+// func restores the configured rate.
+func (e *endpoint) detectYMODEMReceiver(ctx context.Context, tr *trackedTransfer, path string, stream *transferStream) (func(), error) {
+	configured := int(e.baudRate.Load())
+	if configured <= 0 || !e.backend.CanSetBaudRate(tr.generation) {
+		return func() {}, nil
+	}
+	switched := false
+	rate, err := transfer.DetectYMODEMReceiver(ctx, stream, transfer.YMODEMBaudProbe{
+		Current: configured,
+		Rates:   transfer.YMODEMProbeRates,
+		Dwell:   ymodemProbeDwell,
+		Quiet:   ymodemProbeQuiet,
+		SetBaudRate: func(baud int) error {
+			switched = true
+			return e.backend.SetBaudRate(tr.generation, baud)
+		},
+	})
+	restore := func() {
+		if !switched {
+			return
+		}
+		err := e.backend.SetBaudRate(tr.generation, configured)
+		if err == nil || errors.Is(err, backend.ErrStaleConnection) || errors.Is(err, backend.ErrDisconnected) {
+			// A replacement connection is opened at the configured rate.
+			return
+		}
+		e.logger.Error("transfer.ymodem_baud_restore_failed", "path", path, "baud", configured, "error", err)
+		e.emit(YMODEMBaudRate{Path: path, BaudRate: configured, Configured: configured, Err: err})
+	}
+	if err != nil {
+		return restore, fmt.Errorf("wait for receiver: %w", err)
+	}
+	tr.mu.Lock()
+	tr.baudRate = rate
+	tr.mu.Unlock()
+	if rate != configured {
+		e.logger.Warn("transfer.ymodem_baud_rate", "path", path, "baud", rate, "configured", configured)
+		e.emit(YMODEMBaudRate{Path: path, BaudRate: rate, Configured: configured})
+	}
+	return restore, nil
 }
 
 func (e *endpoint) runYMODEMDownload(ctx context.Context, active *activeTransferState, tr *trackedTransfer, dir string, stream *transferStream) {
@@ -614,6 +675,12 @@ type transferStream struct {
 }
 
 func (s *transferStream) Read(data []byte) (int, error) {
+	return s.ReadContext(s.ctx, data)
+}
+
+// ReadContext is Read that also stops when ctx ends, returning ctx.Err(). Input
+// not yet received stays queued for the next read.
+func (s *transferStream) ReadContext(ctx context.Context, data []byte) (int, error) {
 	if s.ctx.Err() != nil || s.endpoint.ctx.Err() != nil {
 		return 0, context.Canceled
 	}
@@ -625,6 +692,8 @@ func (s *transferStream) Read(data []byte) (int, error) {
 			return 0, context.Canceled
 		case <-s.endpoint.ctx.Done():
 			return 0, context.Canceled
+		case <-ctx.Done():
+			return 0, ctx.Err()
 		}
 	}
 	n := copy(data, s.pending)

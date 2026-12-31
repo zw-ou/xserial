@@ -69,6 +69,18 @@ type YMODEMFrameRetry struct {
 
 func (YMODEMFrameRetry) isSessionEvent() {}
 
+// YMODEMBaudRate reports that an upload heard its receiver at BaudRate instead
+// of the configured rate, and uses BaudRate until the transfer ends. If
+// restoring Configured afterwards fails, a second event carries Err.
+type YMODEMBaudRate struct {
+	Path       string
+	BaudRate   int
+	Configured int
+	Err        error
+}
+
+func (YMODEMBaudRate) isSessionEvent() {}
+
 type YMODEMFinished struct {
 	Direction     string
 	Path          string
@@ -119,11 +131,14 @@ type TransferSnapshot struct {
 	CRC32         string
 	FailedFrames  int
 	RetriedFrames int
-	DurationMS    int64
-	PreCursor     string
-	PostCursor    string
-	Leftover      []byte
-	Error         string
+	// BaudRate is the rate the upload heard its receiver at, or 0 when the
+	// port cannot change rate or no receiver was heard.
+	BaudRate   int
+	DurationMS int64
+	PreCursor  string
+	PostCursor string
+	Leftover   []byte
+	Error      string
 }
 
 // RemoteControl exposes generation-scoped session operations for out-of-band adapters.

@@ -294,8 +294,12 @@ Returned `TransferStatus` fields: `transfer_id`, `direction`, `state`
 (`running` | `succeeded` | `failed` | `canceled`), `phase`
 (`waiting_for_receiver` | `transferring`, while running), `path`,
 `written_bytes`, `total_bytes`, `percent`, `crc32` (8-char lowercase hex),
-`failed_frames`, `retried_frames`, `duration_ms`, `pre_cursor`, `post_cursor`,
-`tail_output` and `error`.
+`failed_frames`, `retried_frames`, `baud_rate`, `duration_ms`, `pre_cursor`,
+`post_cursor`, `tail_output` and `error`. `baud_rate` is the line rate the
+upload heard the receiver at; it is omitted when the port cannot change rate
+or no receiver was heard. Uploads probe other standard rates when the
+receiver's polls do not arrive at the connection's rate, and restore the
+connection's rate when the transfer ends (see the README's YMODEM section).
 
 Closed-loop workflow:
 1. Put the device into YMODEM receive mode (for example via `serial_send` with

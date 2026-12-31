@@ -153,6 +153,59 @@ func (e *Endpoint) Reconfigure(ctx context.Context, open func() (Port, error)) e
 	}
 }
 
+// BaudRateSetter is implemented by ports that can change their line rate in
+// place, without reopening.
+type BaudRateSetter interface {
+	SetBaudRate(int) error
+}
+
+// baudRateSetter finds a BaudRateSetter through ports that wrap another port
+// and expose it with Unwrap.
+func baudRateSetter(port Port) (BaudRateSetter, bool) {
+	for port != nil {
+		if setter, ok := port.(BaudRateSetter); ok {
+			return setter, true
+		}
+		wrapper, ok := port.(interface{ Unwrap() Port })
+		if !ok {
+			return nil, false
+		}
+		port = wrapper.Unwrap()
+	}
+	return nil, false
+}
+
+// CanSetBaudRate reports whether connection generation is open and can change
+// its line rate in place.
+func (e *Endpoint) CanSetBaudRate(generation uint64) bool {
+	e.portMu.RLock()
+	defer e.portMu.RUnlock()
+	if e.port == nil || e.generation != generation {
+		return false
+	}
+	_, ok := baudRateSetter(e.port)
+	return ok
+}
+
+// SetBaudRate changes the line rate of connection generation in place. The
+// connection stays open, so its generation and queued writes remain valid; a
+// reconnect opens the port with its configured rate again.
+func (e *Endpoint) SetBaudRate(generation uint64, baud int) error {
+	e.portMu.RLock()
+	defer e.portMu.RUnlock()
+	if e.port == nil {
+		return ErrDisconnected
+	}
+	if e.generation != generation {
+		return ErrStaleConnection
+	}
+	setter, ok := baudRateSetter(e.port)
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return setter.SetBaudRate(baud)
+}
+
 func (e *Endpoint) connection() (Port, uint64) {
 	e.portMu.RLock()
 	defer e.portMu.RUnlock()

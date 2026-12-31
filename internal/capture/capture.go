@@ -107,6 +107,9 @@ type Port struct {
 	Recorder *Writer
 }
 
+// Unwrap returns the recorded port, so callers can reach its other methods.
+func (p *Port) Unwrap() io.ReadWriteCloser { return p.ReadWriteCloser }
+
 func (p *Port) Read(data []byte) (int, error) {
 	n, err := p.ReadWriteCloser.Read(data)
 	if n > 0 {

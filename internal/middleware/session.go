@@ -47,6 +47,8 @@ type endpoint struct {
 	openConnection  func(ConnectionConfig) (SerialPort, error)
 	portWrapper     func(SerialPort) SerialPort
 	onConfigChanged func(ConnectionConfig)
+	// baudRate is the configured line rate; YMODEM uploads restore it.
+	baudRate atomic.Int64
 
 	// A sender owns the gate for one whole request. Waiting senders can cancel;
 	// configuration and transfer startup use the same gate. It is never closed.
@@ -128,6 +130,7 @@ func (e *endpoint) Configure(ctx context.Context, cfg ConnectionConfig) error {
 		if err != nil {
 			return port, err
 		}
+		e.baudRate.Store(int64(cfg.BaudRate))
 		if e.onConfigChanged != nil {
 			e.onConfigChanged(cfg)
 		}
@@ -273,6 +276,7 @@ func (s *Session) Run(parent context.Context) error {
 		finishCh:        make(chan finishTransferCmd),
 		routerDone:      make(chan struct{}),
 	}
+	e.baudRate.Store(int64(s.cfg.Connection.BaudRate))
 	if s.cfg.BindRemote != nil {
 		if unbind := s.cfg.BindRemote(e); unbind != nil {
 			defer unbind()
