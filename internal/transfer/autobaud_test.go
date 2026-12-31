@@ -204,3 +204,45 @@ func TestDetectYMODEMReceiverStopsWhenCanceled(t *testing.T) {
 		t.Fatalf("DetectYMODEMReceiver() error = %v, want context.Canceled", err)
 	}
 }
+
+func TestDetectYMODEMReceiverTriesPreferredRateFirst(t *testing.T) {
+	line := &probeLine{receiverRate: 460800, interval: 30 * time.Millisecond}
+	probe := testProbe(line, 115200, 921600, 460800)
+	probe.Preferred = 460800
+	startProbeLine(t, line)
+
+	if rate := detectWithin(t, line, probe); rate != 460800 {
+		t.Fatalf("rate = %d, want 460800", rate)
+	}
+	if got, want := line.setCalls(), []int{460800}; !slices.Equal(got, want) {
+		t.Fatalf("SetBaudRate calls = %v, want %v", got, want)
+	}
+	requireUnreadPoll(t, line)
+}
+
+func TestDetectYMODEMReceiverFallsBackFromPreferredToCurrentThenProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		receiver int
+		want     []int
+	}{
+		// The configured rate answers: leave the stale preferred rate at once.
+		{"current", 115200, []int{460800, 115200}},
+		// Neither answers: the usual current-then-probe order follows.
+		{"probe", 57600, []int{460800, 115200, 921600, 57600}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := &probeLine{receiverRate: tc.receiver, interval: 30 * time.Millisecond}
+			probe := testProbe(line, 115200, 921600, 460800, 57600)
+			probe.Preferred = 460800
+			startProbeLine(t, line)
+
+			if rate := detectWithin(t, line, probe); rate != tc.receiver {
+				t.Fatalf("rate = %d, want %d", rate, tc.receiver)
+			}
+			if got := line.setCalls(); !slices.Equal(got, tc.want) {
+				t.Fatalf("SetBaudRate calls = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

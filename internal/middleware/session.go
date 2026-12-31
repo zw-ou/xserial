@@ -49,6 +49,9 @@ type endpoint struct {
 	onConfigChanged func(ConnectionConfig)
 	// baudRate is the configured line rate; YMODEM uploads restore it.
 	baudRate atomic.Int64
+	// ymodemBaudRate is the rate, other than the configured one, at which an
+	// upload last found its receiver. Later uploads in this session try it first.
+	ymodemBaudRate atomic.Int64
 
 	// A sender owns the gate for one whole request. Waiting senders can cancel;
 	// configuration and transfer startup use the same gate. It is never closed.

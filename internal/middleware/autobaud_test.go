@@ -141,6 +141,103 @@ func TestYMODEMUploadFindsReceiverRateAndRestoresConfiguredRate(t *testing.T) {
 	}
 }
 
+func TestYMODEMUploadRemembersDetectedRateForTheSession(t *testing.T) {
+	shortenYMODEMProbe(t)
+	const deviceRate = 460800
+	source := filepath.Join(t.TempDir(), "firmware.bin")
+	if err := os.WriteFile(source, bytes.Repeat([]byte("firmware-"), 300), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionConn, devicePort := net.Pipe()
+	defer devicePort.Close()
+	port := &rateSwitchPort{ymodemTestPort: ymodemTestPort{Conn: sessionConn}, rate: 115200}
+	receiveErr := make(chan error, 1)
+	// setsBefore[i] is the number of SetBaudRate calls before upload i reached deviceRate.
+	var setsBefore []int
+	go func() {
+		for upload := range 2 {
+			for {
+				port.mu.Lock()
+				reached := port.rate == deviceRate
+				var err error
+				if reached {
+					setsBefore = append(setsBefore, len(port.sets))
+				} else {
+					_, err = devicePort.Write([]byte{0xfc, 0x1e})
+				}
+				port.mu.Unlock()
+				if err != nil {
+					receiveErr <- err
+					return
+				}
+				if reached {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			time.Sleep(4 * ymodemProbeQuiet)
+			dir := filepath.Join(t.TempDir(), fmt.Sprint(upload))
+			if err := os.Mkdir(dir, 0o700); err != nil {
+				receiveErr <- err
+				return
+			}
+			if _, _, err := transfer.ReceiveYMODEMFile(context.Background(), dir, devicePort, nil, nil); err != nil {
+				receiveErr <- err
+				return
+			}
+			// Wait for the session to restore the configured rate.
+			for {
+				if rate, _ := port.state(); rate == 115200 {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		receiveErr <- nil
+	}()
+
+	frontend := frontendFunc(func(ctx context.Context, endpoint Endpoint) error {
+		events := endpoint.Events()
+		for range 2 {
+			if err := endpoint.StartYMODEMUpload(ctx, source); err != nil {
+				return err
+			}
+			for event := range events {
+				if event, ok := event.(YMODEMFinished); ok {
+					if event.Err != nil {
+						return event.Err
+					}
+					break
+				}
+			}
+		}
+		endpoint.Quit()
+		return nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := New(Config{
+		Connection: ConnectionConfig{PortName: "test", BaudRate: 115200, DataBits: 8, Parity: "none", StopBits: "1"},
+		Port:       port,
+		Frontend:   frontend,
+	}).Run(ctx)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if err := <-receiveErr; err != nil {
+		t.Fatalf("device receive error = %v", err)
+	}
+	_, sets := port.state()
+	// First upload: 921600 (garbage), 460800, restore. Second: 460800 directly, restore.
+	if want := []int{921600, deviceRate, 115200, deviceRate, 115200}; !slices.Equal(sets, want) {
+		t.Fatalf("SetBaudRate calls = %v, want %v", sets, want)
+	}
+	if want := []int{2, 4}; !slices.Equal(setsBefore, want) {
+		t.Fatalf("calls before reaching %d = %v, want %v", deviceRate, setsBefore, want)
+	}
+}
+
 func TestYMODEMUploadWithoutRateControlWaitsAtConfiguredRate(t *testing.T) {
 	shortenYMODEMProbe(t)
 	source := filepath.Join(t.TempDir(), "firmware.bin")

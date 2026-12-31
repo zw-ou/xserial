@@ -347,6 +347,12 @@ func (e *endpoint) runYMODEMUpload(ctx context.Context, active *activeTransferSt
 // when the port can change rate in place and the configured rate is known.
 // Otherwise SendYMODEMFile waits at the current rate, as before. The returned
 // func restores the configured rate.
+//
+// The first upload tries the configured rate, then the probe rates. Once an
+// upload finds the receiver at another rate, later uploads in the session try
+// that rate first, then fall back to the same configured-then-probe order. A
+// receiver found at the configured rate keeps the remembered rate, so a device
+// that alternates between its application and bootloader rates stays fast.
 func (e *endpoint) detectYMODEMReceiver(ctx context.Context, tr *trackedTransfer, path string, stream *transferStream) (func(), error) {
 	configured := int(e.baudRate.Load())
 	if configured <= 0 || !e.backend.CanSetBaudRate(tr.generation) {
@@ -354,10 +360,11 @@ func (e *endpoint) detectYMODEMReceiver(ctx context.Context, tr *trackedTransfer
 	}
 	switched := false
 	rate, err := transfer.DetectYMODEMReceiver(ctx, stream, transfer.YMODEMBaudProbe{
-		Current: configured,
-		Rates:   transfer.YMODEMProbeRates,
-		Dwell:   ymodemProbeDwell,
-		Quiet:   ymodemProbeQuiet,
+		Preferred: int(e.ymodemBaudRate.Load()),
+		Current:   configured,
+		Rates:     transfer.YMODEMProbeRates,
+		Dwell:     ymodemProbeDwell,
+		Quiet:     ymodemProbeQuiet,
 		SetBaudRate: func(baud int) error {
 			switched = true
 			return e.backend.SetBaudRate(tr.generation, baud)
@@ -382,6 +389,7 @@ func (e *endpoint) detectYMODEMReceiver(ctx context.Context, tr *trackedTransfer
 	tr.baudRate = rate
 	tr.mu.Unlock()
 	if rate != configured {
+		e.ymodemBaudRate.Store(int64(rate))
 		e.logger.Warnf("YMODEM receiver at %d baud (configured %d)", rate, configured)
 		e.emit(YMODEMBaudRate{Path: path, BaudRate: rate, Configured: configured})
 	}

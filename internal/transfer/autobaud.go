@@ -22,7 +22,11 @@ type ContextReader interface {
 
 // YMODEMBaudProbe configures DetectYMODEMReceiver.
 type YMODEMBaudProbe struct {
-	// Current is the rate the port uses now. It is tried first.
+	// Preferred, when set, is tried before Current, such as the rate an
+	// earlier upload in this session found the receiver at.
+	Preferred int
+	// Current is the rate the port uses now. It is tried first, unless
+	// Preferred is set.
 	Current int
 	// Rates are tried after Current, in order, skipping duplicates.
 	Rates []int
@@ -46,7 +50,13 @@ type YMODEMBaudProbe struct {
 // rate means the receiver just polled elsewhere, so the probe moves on without
 // waiting out Dwell. At Current a burst may be device text, so it waits.
 func DetectYMODEMReceiver(ctx context.Context, conn ContextReader, probe YMODEMBaudProbe) (int, error) {
-	rates := []int{probe.Current}
+	var rates []int
+	if probe.Preferred > 0 && probe.SetBaudRate != nil {
+		rates = append(rates, probe.Preferred)
+	}
+	if !slices.Contains(rates, probe.Current) {
+		rates = append(rates, probe.Current)
+	}
 	for _, rate := range probe.Rates {
 		if probe.SetBaudRate != nil && rate > 0 && !slices.Contains(rates, rate) {
 			rates = append(rates, rate)
